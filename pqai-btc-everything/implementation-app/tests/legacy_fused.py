@@ -19,7 +19,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_fixtures as fixtures  # noqa: E402
 import legacy_search  # noqa: E402
-from qsb2 import kernels, legacy, legacy_four_solver as on_solver, legacy_fused  # noqa: E402
+from qsb2 import cli, kernels, legacy, legacy_four_solver as on_solver, legacy_fused  # noqa: E402
 
 SEQUENCES = (7, 123_456, 4_000_000_000)
 LOCKTIME = 500_000_000
@@ -156,6 +156,16 @@ class FusedSearch(unittest.TestCase):
             with self.subTest(lock=name):
                 asked |= fixtures.check_spend(self, lock, seed, self.search(lock, *fixtures.spend_of(lock, seed)))
         if not asked: print('\n  (verifier/ is not built: the consensus library was not asked)', file=sys.stderr)
+
+    def test_the_command_lines_builder_with_kernels(self):
+        want, lines = legacy_search.expected(), []
+        for name, lock, outpoint, outputs in fixtures.cases()[:1] + [c for c in fixtures.cases() if c[0] == 'unequal-1']:
+            tx, sol = cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=fixtures.cpu_solver(), kernels=True)
+            self.assertEqual((tx.inputs[0].sequence, tx.locktime, sol['pick'], sol['subs']),
+                             (want[name]['sequence'], want[name]['locktime'], want[name]['pick'], want[name]['subs']))
+            self.assertIn('alone' if name == 'unequal-1' else 'and the subset kernel', lines[-1])
+        with self.assertRaises(SystemExit):
+            cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how='python', kernels=True)
 
 
 if __name__ == '__main__':
