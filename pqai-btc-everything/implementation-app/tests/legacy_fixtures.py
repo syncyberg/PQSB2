@@ -11,11 +11,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from qsb2 import ecc, legacy_four, predicate  # noqa: E402
-from qsb2.script import hash160, is_strict_der  # noqa: E402
+from qsb2 import check, ecc, legacy, legacy_four, model, predicate  # noqa: E402
+from qsb2.script import hash160, is_strict_der, parse, push_value  # noqa: E402
 from qsb2.solver import SOLVER_DIR  # noqa: E402
 from qsb2.tx import Input, Tx  # noqa: E402
 
+if os.environ.get('QSB_VERIFIER'):          # a verifier built elsewhere than in verifier/target
+    check.VERIFIER = os.environ['QSB_VERIFIER']
 N = ecc.N
 PAY_TO = b'\x00\x14' + bytes(20)
 
@@ -107,3 +109,33 @@ def result(found):
     """What a search found, without its figures."""
     sequence, locktime, sol, _ = found
     return {'sequence': sequence, 'locktime': locktime, 'pick': sol['pick'], 'subs': sol['subs']}
+
+
+def check_spend(case, lock, seed, found):
+    """For a unittest case: the spend of funding_of(lock, seed) that a search found is accepted by the model of the
+    script interpreter, and refused when it pays one satoshi less; the same by the consensus library where verifier/
+    is built. Returns whether the library was asked."""
+    fund = funding_of(lock, seed)
+    outpoint, outputs = spend_of(lock, seed)
+    sequence, locktime, sol, _ = found
+    tx = legacy.spend_tx(outpoint, sequence, locktime, outputs)
+    tx.inputs[0].script_sig = lock.script_sig(tx, sol)
+    stack = [push_value(op, item) for op, item in parse(tx.inputs[0].script_sig)]
+    less = legacy.spend_tx(outpoint, sequence, locktime, [(outputs[0][0] - 1, outputs[0][1])])
+    less.inputs[0].script_sig = tx.inputs[0].script_sig
+    case.assertLess(sequence, legacy.SEQ_END)
+    ok, why, _ = model.run(lock.script, stack, tx, 0)
+    case.assertTrue(ok, why)
+    case.assertFalse(model.run(lock.script, stack, less, 0)[0])
+    core = check.consensus(tx.serialize().hex(), fund.serialize().hex(), 0)
+    if core is not None:
+        case.assertTrue(core, 'refused by the consensus library')
+        case.assertFalse(check.consensus(less.serialize().hex(), fund.serialize().hex(), 0))
+    return core is not None
+
+
+def spend_cases():
+    """[(name, lock, funding seed)] for check_spend: three small locks, and a lock with level 92's sizes."""
+    small = [(name, make_lock(seed, D, t, K, Ns), spends[0])
+             for name, (seed, D, t, K, Ns, spends) in SMALL.items() if name in ('restarts', 'mixed', 'threes')]
+    return small + [('level92', level_lock(92, 92), 1)]
