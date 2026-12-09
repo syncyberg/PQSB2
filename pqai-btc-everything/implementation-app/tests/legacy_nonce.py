@@ -20,7 +20,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_fixtures as fixtures  # noqa: E402
 import legacy_search  # noqa: E402
-from qsb2 import kernels, legacy, legacy_four_solver as on_solver, legacy_nonce, predicate  # noqa: E402
+from qsb2 import cli, kernels, legacy, legacy_four_solver as on_solver, legacy_nonce, predicate  # noqa: E402
 
 N = legacy.N
 
@@ -108,6 +108,17 @@ class SearchWithTheKernelsNonces(unittest.TestCase):
                 found = legacy_nonce.search(lock, *fixtures.spend_of(lock, seed), fixtures.cpu_solver(), log=None)
                 asked |= fixtures.check_spend(self, lock, seed, found)
         if not asked: print('\n  (verifier/ is not built: the consensus library was not asked)', file=sys.stderr)
+
+    def test_the_command_lines_builder_with_kernels(self):
+        name, lock, outpoint, outputs = fixtures.cases()[0]
+        lines = []
+        tx, sol = cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=fixtures.cpu_solver(), kernels=True)
+        want = legacy_search.expected()[name]
+        self.assertEqual((tx.inputs[0].sequence, tx.locktime, sol['pick'], sol['subs']),
+                         (want['sequence'], want['locktime'], want['pick'], want['subs']))
+        self.assertIn('found by the nonce kernel', lines[-1])
+        with self.assertRaises(SystemExit):
+            cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how='python', kernels=True)
 
 
 if __name__ == '__main__':
