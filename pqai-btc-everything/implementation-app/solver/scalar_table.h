@@ -81,6 +81,7 @@ struct Table {
 };
 
 inline int test_table(const Table& tb, const U256& x) {              // the id of the scalar that passes, or -1
+    if (tb.keys.empty()) return -1;                                   // a component the kernel does not serve
     size_t lo = 0, hi = tb.keys.size();
     while (lo < hi) { size_t mid = (lo + hi) / 2; if (less(tb.keys[mid], x)) lo = mid + 1; else hi = mid; }
     size_t count = tb.keys.size(), tries[2] = {lo ? lo - 1 : count - 1, lo < count ? lo : 0};

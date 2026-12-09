@@ -13,8 +13,10 @@ none with either; a nonce at which one of them has none is dropped. Every hit us
 The kept part depends on the lock and the outpoint it is funded at, not on the outputs of the spend, so it can also
 be computed ahead of the spend (prepare) and used by any number of searches at that outpoint.
 
-The pass needs the three components to open the same number of entries, which every level but 140 does; a lock
-that does not is searched with the kernel's nonces and the solver's subsets (legacy_nonce.search).
+The pass needs the three components to open the same number of entries, which every level but 140 does. Otherwise
+each component has a kernel of its own, with its own kept states as far as the memory goes (Parts): no hash is
+shared, but a later nonce still costs a component a few blocks a subset where its states are kept. A lock the kernel
+cannot take at all is searched with the kernel's nonces and the solver's subsets (legacy_nonce.search).
 """
 import ctypes
 import functools
@@ -25,8 +27,8 @@ from .legacy import SEQ_END
 
 CACHE_BYTES = 4 << 30       # the most memory for kept hash states: 32 bytes a subset, 2.33 GB at level 124
 PIECE = 1 << 13             # ranks a thread of the kernel takes at a time; hash states are kept by whole pieces
-FIRST_CHUNK = 16            # pieces in the first call of the kernel at a nonce; each call after it takes twice as
-CHUNK = 512                 # many, up to this: the search of a nonce stops within about as many ranks as it needed
+FIRST_CHUNK = 16            # pieces in the first call of the kernel for a component; each call after it takes twice
+CHUNK = 512                 # as many, up to this: a component's search stops within about as many ranks as it needed
 MAX_HITS = 1 << 12
 
 
@@ -63,25 +65,25 @@ def fusable(lock):
 
 
 class Subsets:
-    """The subset search of one lock at one outpoint, for any outputs: the kernel, its tables and its kept hash
-    states."""
+    """The subset search of one lock at one outpoint, for any outputs: a kernel, its tables and its kept hash
+    states. components: the ones the kernel serves, all three of a lock they can share a pass on, or one."""
 
-    def __init__(self, lock, outpoint, cache_bytes=CACHE_BYTES, threads=0, piece=PIECE):
-        assert fusable(lock)
-        self.lock, self.piece = lock, piece
+    def __init__(self, lock, outpoint, cache_bytes=CACHE_BYTES, threads=0, piece=PIECE, components=(1, 2, 3)):
+        assert len(components) == 1 or fusable(lock)
+        self.lock, self.piece, self.components, self.sources = lock, piece, tuple(components), [self]
         self.head = legacy._Pre(outpoint, []).head          # the preimage before the script code
-        layout = on_solver.Component(lock, 1, legacy._Pre(outpoint, []), b'')
-        self.n, self.t, self.count = layout.n, layout.t, layout.subsets
+        layout = on_solver.Component(lock, components[0], legacy._Pre(outpoint, []), b'')
+        self.n, self.t, self.count, self.entry = layout.n, layout.t, layout.subsets, layout.entry
         code = layout.prefix + layout.base
         pos = (ctypes.c_uint32 * self.n)(*[len(layout.prefix) + p for p in layout.pos])
         self.lib = _library()
         self.kernel = self.lib.fk_create(code, len(code), pos, self.n, self.t, cache_bytes // 32, piece, threads)
         if not self.kernel: raise ValueError('the script layout is not one the kernel handles')
-        for c in range(3):
-            keys, meta = lock.table(c + 1)
-            a, L = on_solver.pr.bounds(lock.D[c + 1])
+        for c in components:
+            keys, meta = lock.table(c)
+            a, L = on_solver.pr.bounds(lock.D[c])
             ids = (ctypes.c_uint32 * len(keys))(*[2 * j + (e == -1) for j, e in meta])
-            self.lib.fk_set_table(self.kernel, c, b''.join(map(_be, keys)), ids, len(keys), _be(a), _be(L))
+            self.lib.fk_set_table(self.kernel, c - 1, b''.join(map(_be, keys)), ids, len(keys), _be(a), _be(L))
         self.hits = (_Hit * MAX_HITS)()
         self.finished = 0                                   # subset hashes finished, over all nonces
 
@@ -102,8 +104,9 @@ class Subsets:
     def scan(self, comps, start, count):
         """[(rank, component 0 .. 2, id)] of the ranks start .. start + count - 1 at the nonce of comps, the lock's
         components 1, 2 and 3 there, in rank order; and the number of ranks scanned: fewer than asked for when the
-        hits would not fit."""
-        tail, z0 = comps[0].tail, b''.join(_be(c.z0) for c in comps)
+        hits would not fit. Only the components the kernel serves have hits."""
+        tail = comps[self.components[0] - 1].tail
+        z0 = b''.join(_be(c.z0) if c.i in self.components else bytes(32) for c in comps)
         while True:
             found = self.lib.fk_search(self.kernel, tail, len(tail), z0, start, count, self.hits, MAX_HITS)
             self.finished += count
@@ -114,33 +117,78 @@ class Subsets:
     def at(self, pre, sequence, locktime):
         """([j1, j2, j3], [X1, X2, X3]) at a nonce of the spend `pre`, as legacy_four_solver.search chooses them, or
         None."""
-        assert pre.head == self.head, 'a spend of another outpoint'
-        tail = pre.tail(sequence, locktime)
-        comps = [on_solver.Component(self.lock, i, pre, tail) for i in (1, 2, 3)]
-        hits, chosen, taken, done, chunk = [[], [], []], [], set(), 0, FIRST_CHUNK
-        while True:
-            while len(chosen) < 3:                          # hits[c]: every hit of component c + 1 that it could
-                c = len(chosen)                             # still take, among the ranks below `done`
-                first = next((h for h in hits[c] if taken.isdisjoint(h[0])), None)
-                if first is None: break
-                positions, j, e = first
-                if comps[c].hit(positions) != (j, e):
-                    raise RuntimeError(f'component {c + 1}: the kernel reported a subset that does not pass')
-                chosen.append((j, comps[c].subset(positions)))
-                taken |= set(positions)
-                chunk = FIRST_CHUNK
-            if len(chosen) == 3: return [j for j, _ in chosen], [subset for _, subset in chosen]
-            # No component still to choose can take a subset with a taken entry: on to the piece of the next rank
-            # without one. In rank order these are long runs: the first 1.4 million ranks of level 124 all hold
-            # the first entry.
-            free = _next_free(on_solver.unrank(done, self.n, self.t), self.n, taken) if done < self.count else None
-            if free is None: return None
-            done = max(done, on_solver.rank(free, self.n) // self.piece * self.piece)
-            found, scanned = self.scan(comps, done, min(chunk * self.piece, self.count - done))
-            for rank, c, ident in found:
-                hits[c].append((on_solver.unrank(rank, self.n, self.t), ident >> 1, -1 if ident & 1 else 1))
-            done += scanned
-            chunk = min(2 * chunk, CHUNK)
+        return _choose(self.sources, pre, sequence, locktime)
+
+
+class Parts:
+    """The subset search of a lock whose components open different numbers of entries, in place of Subsets: a
+    kernel for each component. The memory for hash states goes to the components in turn, each as far as it has
+    subsets: at level 140 all of components 1 and 2 (64 MB and 3.6 GB) and the first ranks of component 3."""
+
+    def __init__(self, lock, outpoint, cache_bytes=CACHE_BYTES, threads=0, piece=PIECE):
+        self.sources = []
+        try:
+            for c in (1, 2, 3):
+                source = Subsets(lock, outpoint, cache_bytes, threads, piece, components=(c,))
+                self.sources.append(source)
+                cache_bytes -= 32 * min(cache_bytes // 32 // piece * piece, source.count)
+        except ValueError:
+            self.close()
+            raise
+
+    finished = property(lambda self: sum(source.finished for source in self.sources))
+
+    def close(self):
+        for source in self.sources: source.close()
+
+    def fill(self):
+        return sum(source.fill() for source in self.sources)
+
+    def cached(self):
+        return sum(source.cached() for source in self.sources)
+
+    def at(self, pre, sequence, locktime):
+        return _choose(self.sources, pre, sequence, locktime)
+
+
+def _choose(sources, pre, sequence, locktime):
+    """The rule of legacy_four_solver.search at a nonce of the spend `pre`, on the hits of the kernels `sources`,
+    which between them serve the three components: ([j1, j2, j3], [X1, X2, X3]), or None when a component has no
+    subset."""
+    lock = sources[0].lock
+    assert pre.head == sources[0].head, 'a spend of another outpoint'
+    tail = pre.tail(sequence, locktime)
+    comps = [on_solver.Component(lock, i, pre, tail) for i in (1, 2, 3)]
+    of = {c: source for source in sources for c in source.components}
+    done, chunk = {id(source): 0 for source in sources}, FIRST_CHUNK
+    hits, chosen, taken = [[], [], []], [], set()           # taken: the entries of the subsets chosen
+    while True:
+        while len(chosen) < 3:                              # hits[c]: every hit of component c + 1 that it could
+            c = len(chosen)                                 # still take, among the ranks its kernel is done with
+            first = next((h for h in hits[c] if taken.isdisjoint(h[0])), None)
+            if first is None: break
+            entries, positions, j, e = first
+            if comps[c].hit(positions) != (j, e):
+                raise RuntimeError(f'component {c + 1}: the kernel reported a subset that does not pass')
+            chosen.append((j, entries))
+            taken |= set(entries)
+            chunk = FIRST_CHUNK
+        if len(chosen) == 3: return [j for j, _ in chosen], [subset for _, subset in chosen]
+        # The kernel of the component to choose next. That component, and any after it, cannot take a subset with
+        # a taken entry: on to the piece of the next rank without one. In rank order these are long runs: the
+        # first 1.4 million ranks of level 124 all hold the first entry.
+        source = of[len(chosen) + 1]
+        at = done[id(source)]
+        held = {k for k, entry in enumerate(source.entry) if entry in taken}
+        free = _next_free(on_solver.unrank(at, source.n, source.t), source.n, held) if at < source.count else None
+        if free is None: return None
+        at = max(at, on_solver.rank(free, source.n) // source.piece * source.piece)
+        found, scanned = source.scan(comps, at, min(chunk * source.piece, source.count - at))
+        for rank, c, ident in found:
+            positions = on_solver.unrank(rank, source.n, source.t)
+            hits[c].append((comps[c].subset(positions), positions, ident >> 1, -1 if ident & 1 else 1))
+        done[id(source)] = at + scanned
+        chunk = min(2 * chunk, CHUNK)
 
 
 def _next_free(positions, n, taken):
@@ -179,12 +227,17 @@ def solver_nonces(lock, pre, locktime, solver, fig, log=None):
             elif log: log(f'  a report at sequence {passing} that does not pass in Python: skipped')
 
 
+def subsets_of(lock, outpoint, cache_bytes=CACHE_BYTES, piece=PIECE):
+    """The subset search of a lock funded at `outpoint`: Subsets where the components share a pass, Parts where
+    not. ValueError for a lock the kernel does not handle."""
+    return (Subsets if fusable(lock) else Parts)(lock, outpoint, cache_bytes, piece=piece)
+
+
 def prepare(lock, outpoint, cache_bytes=CACHE_BYTES):
     """The subset search of a lock funded at `outpoint`, with its hash states computed as far as the memory goes:
     for search(subsets=...), before the outputs of the spend are known. The states take 32 bytes a subset, 2.33 GB
     at level 124; close() frees them. ValueError for a lock the kernel does not handle."""
-    if not fusable(lock): raise ValueError('the components open different numbers of entries')
-    subsets = Subsets(lock, outpoint, cache_bytes)
+    subsets = subsets_of(lock, outpoint, cache_bytes)
     subsets.fill()
     return subsets
 
@@ -199,8 +252,7 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
     own = subsets is None
     if own:
         try:
-            if not fusable(lock): raise ValueError('the components open different numbers of entries')
-            subsets = Subsets(lock, outpoint, cache_bytes, piece=piece)
+            subsets = subsets_of(lock, outpoint, cache_bytes, piece)
         except ValueError:
             if nonce_solver: return on_solver.search(lock, outpoint, outputs, nonce_solver, log, locktime)
             return legacy_nonce.search(lock, outpoint, outputs, solver, log, locktime)

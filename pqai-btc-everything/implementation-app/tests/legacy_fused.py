@@ -6,6 +6,7 @@ instructions.
 1. The kernel reports exactly the subsets that pass in Python: every rank of a small lock is hashed in Python and
    looked up in each component's table (Component.z1, legacy._lookup); the kernel has to report the same (rank,
    component, scalar, sign) list, whatever it keeps in memory and however the ranks are cut into calls and pieces.
+   The same for a lock whose components open 3, 4 and 5 entries, each with a kernel of its own.
 2. The first subset in rank order without a taken entry.
 3. The search returns what legacy_four_solver.search returns (tests/legacy_search.py), and its spends are accepted;
    the same from hash states prepared before the outputs are known.
@@ -103,6 +104,34 @@ class KernelMatchesPython(unittest.TestCase):
         self.check('threes', 1, 1 << 20, piece=1 << 13)
 
 
+@unittest.skipUnless(BUILT, NEEDS)
+class OneComponentKernels(unittest.TestCase):
+    """A lock whose components open 3, 4 and 5 entries: each has a kernel of its own, and its own ranks."""
+
+    def test_each_component_alone(self):
+        seed, D, t, K, Ns, spends = fixtures.SMALL['unequal']
+        lock = fixtures.make_lock(seed, D, t, K, Ns)
+        outpoint, outputs = fixtures.spend_of(lock, spends[0])
+        pre = legacy._Pre(outpoint, outputs)
+        hits = [0, 0, 0]
+        for (c, kept), call in zip(itertools.product((1, 2, 3), (0, 0.5, 1)), itertools.cycle((1 << 20, 777, 3001))):
+            count = on_solver.Component(lock, c, pre, b'').subsets
+            subsets = legacy_fused.Subsets(lock, outpoint, cache_bytes=32 * int(kept * count), piece=256, components=(c,))
+            try:
+                self.assertEqual((subsets.count, subsets.t), (count, t[c - 1]))
+                for sequence in SEQUENCES:
+                    comps = components(lock, pre, sequence)
+                    comp = comps[c - 1]
+                    expected = [(rank, c - 1, 2 * found[0] + (found[1] == -1)) for rank in range(count)
+                                if (found := comp.hit(comp.unrank(rank)))]
+                    hits[c - 1] += len(expected)
+                    with self.subTest(component=c, kept=kept, call=call, sequence=sequence):
+                        self.assertEqual(scanned(subsets, comps, call), expected)
+            finally:
+                subsets.close()
+        self.assertTrue(all(hits), f'a component has no passing subset: the test would show little ({hits})')
+
+
 class NextFree(unittest.TestCase):
     def test_first_subset_without_a_taken_position(self):
         rnd = random.Random(1)
@@ -136,7 +165,7 @@ class FusedSearch(unittest.TestCase):
         """The way of a lock the subset kernel cannot take: the kernel's nonces, the solver for each component."""
         want = legacy_search.expected()
         for name, *case in fixtures.small_cases()[::4]:
-            with mock.patch.object(legacy_fused, 'Subsets', side_effect=ValueError), self.subTest(case=name):
+            with mock.patch.object(legacy_fused, 'subsets_of', side_effect=ValueError), self.subTest(case=name):
                 found = self.search(*case)
                 self.assertIn('subset_tries', found[3])
                 self.assertEqual(fixtures.result(found), want[name])
@@ -151,7 +180,10 @@ class FusedSearch(unittest.TestCase):
     def test_the_same_result_from_states_prepared_before_the_outputs_are_known(self):
         """One preparation at an outpoint serves spends with different outputs. (One output each: the solver takes
         no more.)"""
-        for name, lock, outpoint, _ in fixtures.small_cases()[:9:3] + fixtures.cases()[-1:]:
+        small = fixtures.small_cases()
+        unequal = [case for case in small if not legacy_fused.fusable(case[1])]
+        self.assertTrue(unequal, 'no lock with unequal components: a kernel for each component would go untested')
+        for name, lock, outpoint, _ in small[:9:3] + unequal + fixtures.cases()[-1:]:
             subsets = legacy_fused.prepare(lock, outpoint)
             try:
                 for outputs in ([(45_000, fixtures.PAY_TO)], [(31_000, b'\x00\x14' + bytes(range(20)))]):
@@ -160,11 +192,6 @@ class FusedSearch(unittest.TestCase):
                         self.assertEqual(fixtures.result(self.search(lock, outpoint, outputs, subsets=subsets)), want)
             finally:
                 subsets.close()
-
-    def test_a_lock_the_kernel_does_not_take_is_not_prepared(self):
-        name, lock, outpoint, _ = next(case for case in fixtures.small_cases() if not legacy_fused.fusable(case[1]))
-        with self.assertRaises(ValueError):
-            legacy_fused.prepare(lock, outpoint)
 
     def test_the_spend_is_accepted_and_an_altered_one_refused(self):
         asked = False
@@ -179,7 +206,10 @@ class FusedSearch(unittest.TestCase):
             tx, sol = cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=fixtures.cpu_solver(), kernels=True)
             self.assertEqual((tx.inputs[0].sequence, tx.locktime, sol['pick'], sol['subs']),
                              (want[name]['sequence'], want[name]['locktime'], want[name]['pick'], want[name]['subs']))
-            self.assertIn('the subset kernel does not take this lock' if name == 'unequal-1' else 'found by the kernels', lines[-1])
+            self.assertIn('found by the kernels', lines[-1])
+        with mock.patch.object(legacy_fused, 'subsets_of', side_effect=ValueError):
+            cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=fixtures.cpu_solver(), kernels=True)
+        self.assertIn('the subset kernel does not take this lock', lines[-1])
         with self.assertRaises(SystemExit):
             cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how='python', kernels=True)
 

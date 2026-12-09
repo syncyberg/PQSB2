@@ -557,8 +557,7 @@ def _legacy_kernels_search(lock, outpoint, outputs, how, log):
             f'up to its hit; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     else:
         log(f'  found by the kernels in {fig["seconds"]:.1f} s ({fig["nonce_seconds"]:.1f} s nonce): {fig["nonce_tries"]:,} nonce '
-            f'tries, {fig["subset_hashes"]:,} subsets hashed, each for the three components; {fig["cached"]:,} hash states '
-            f'kept; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
+            f'tries, {fig["subset_hashes"]:,} subset hashes finished; {fig["cached"]:,} hash states kept; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     return seq, lt, sol, fig
 
 
