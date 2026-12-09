@@ -5,6 +5,8 @@
 #   search_armsha_cpu  on 64-bit ARM only: the CPU build with the SHA-256 instructions (sha256_armv8.h)
 #   search_shani_cpu   on x86-64 whose CPU has the SHA extensions: the CPU build with them (sha256_x86.h)
 #   search_metal       on Apple silicon: the same searches on the GPU through Metal (search.metal, metal_shim.h)
+#   lib<name>.so, .dylib on macOS   the kernels Python calls in its own process (qsb2/kernels.py), one for each
+#                      <name>_kernel.cpp here; lib<name>_plain is the same without the SHA-256 instructions, for tests
 #
 # The CPU builds are compiled with -O2 on every architecture. -O3 was measured on x86-64 (docs/opt-cpu.md, "-O2
 # against -O3"): what it gained it gained by unrolling loops that the source now unrolls itself, and it lost about a
@@ -30,6 +32,18 @@ case "$(uname -m)" in
         fi
         ;;
 esac
+# The kernels in shared libraries. -O3: measured on 64-bit ARM only. On 64-bit ARM Linux the compiler is told of the
+# SHA-256 instructions where the CPU has them (Apple's compiler assumes them); without them, and on every other
+# architecture, the kernels are plain C++.
+lib=so; [ "$(uname -s)" = Darwin ] && lib=dylib
+sha=; case "$(uname -m)" in arm64|aarch64) grep -qw sha2 /proc/cpuinfo 2>/dev/null && sha=-march=armv8-a+crypto ;; esac
+for kernel in *_kernel.cpp; do
+    [ -f "$kernel" ] || continue
+    name=${kernel%.cpp}
+    g++ -O3 -std=gnu++17 -shared -fPIC -pthread $sha -o "lib$name.$lib" "$kernel"
+    g++ -O3 -std=gnu++17 -shared -fPIC -pthread -DPQSB_PLAIN_SHA -o "lib${name}_plain.$lib" "$kernel"
+    echo "built lib$name.$lib and lib${name}_plain.$lib"
+done
 if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
     # The kernels, as one source with the headers it includes written in, built into search_metal: compiled when it
     # starts. Where Xcode is installed, xcrun metal and metallib also compile them ahead into search.metallib, which
