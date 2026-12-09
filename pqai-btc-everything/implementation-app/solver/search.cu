@@ -59,6 +59,7 @@
 #define MODE_SUBSET 6                        /* the legacy lock: a subset component */
 #define MODE_NONCE4 7                        /* the legacy lock with four components: component 0, the nonce */
 #define MODE_SUBSET4 8                       /* the legacy lock with four components: a subset component */
+#define MODE_KEPT 9                          /* the same lock: up to three subset components on kept hash states (kept.h) */
 #include "shared.h"                          /* SUB_ENTRIES .. MAX_HITS, DevJob, SubJob, K256_VALUES, SHA_ROUND, SHA_SCHEDULE */
 #define MAX_JOB_FILES 256
 #define RUN_AUTO 0xffffffffu                 /* the GPU build without --run: launch_subset chooses */
@@ -1085,7 +1086,8 @@ static uint32_t subset_loads;                /* subset jobs loaded so far: the G
 
 /* A mode-6 job: the ranks to try, then the component's numbers, its script code and offsets, the hash states before
  * each dummy-signature push, and the shared end of the preimage. Every offset is checked against the others. */
-static void load_subset(const char *path, SubJob *s, uint64_t *start, uint64_t *count) {
+/* more: for a job of mode 9, which goes on after what mode 8 holds: the file, left open there (kept.h). */
+static void load_subset(const char *path, SubJob *s, uint64_t *start, uint64_t *count, FILE **more = NULL) {
     FILE *f = fopen(path, "rb");
     if (!f) die("cannot open the job file");
     memset(s, 0, sizeof *s);
@@ -1093,7 +1095,7 @@ static void load_subset(const char *path, SubJob *s, uint64_t *start, uint64_t *
     rd(f, magic, 8);
     if (memcmp(magic, "QSBJOB3", 8) != 0) die("not a job file of this version");
     uint32_t mode = rd32(f);
-    if (mode != MODE_SUBSET && mode != MODE_SUBSET4) die("subset: not a job of mode 6 or 8");
+    if (mode != MODE_SUBSET && mode != MODE_SUBSET4 && !(mode == MODE_KEPT && more)) die("subset: not a job of mode 6 or 8");
     *start = rd64(f); *count = rd64(f);
     rd(f, s->z0, 32); rd(f, s->bound, 32); rd(f, s->floor_, 32);
     if (mode == MODE_SUBSET) { rd(f, s->s0, 32); rd(f, s->ns0, 32); }
@@ -1140,7 +1142,7 @@ static void load_subset(const char *path, SubJob *s, uint64_t *start, uint64_t *
         rd(f, s->z0v[v], 32);
         rd(f, s->var_post[v], 64 * (size_t)s->v_nblk);
     }
-    fclose(f);
+    if (more) *more = f; else fclose(f);
     /* every deletion lies before q, and the gathered bytes stay inside the script code */
     if (s->q % 64 || s->q + picks * SUB_PUSH < s->cofs + s->pos[n_ent - 1] + SUB_PUSH
         || s->q - s->cofs + picks * SUB_PUSH > s->base_len) die("subset: bad start of the shared end");
@@ -1460,6 +1462,10 @@ static int run_subset(const char **paths, int n_jobs, uint64_t from, uint64_t li
     return 0;
 }
 
+#ifndef QSB_NO_KEPT
+#include "kept.h"
+#endif
+
 static int run_search(int argc, char **argv) {
     const char *job_paths[MAX_JOB_FILES];
     int n_jobs = 0, job_i = 0;
@@ -1501,6 +1507,11 @@ static int run_search(int argc, char **argv) {
     check(cudaSetDevice(device), "select device");
     uint32_t mode0 = peek_mode(job_paths[0]);
     if (mode0 == MODE_SUBSET || mode0 == MODE_SUBSET4) return run_subset(job_paths, n_jobs, from, limit, max_hits, batch, run);
+#ifndef QSB_NO_KEPT
+    if (mode0 == MODE_KEPT) return run_kept(job_paths, n_jobs, from, limit, max_hits, batch);
+#else
+    if (mode0 == MODE_KEPT) die("this build has no mode 9");
+#endif
 
     Job job;
     load_job(job_paths[0], &job);

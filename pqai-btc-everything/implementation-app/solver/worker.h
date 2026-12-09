@@ -25,8 +25,8 @@ static void worker_validate(int argc, char **argv) {
         if (a[0] == '/') {
             if (++jobs > MAX_JOB_FILES) die("worker: too many jobs");
             uint32_t next = peek_mode(a);
-            if ((next != MODE_NONCE4 && next != MODE_SUBSET4) || (mode && mode != next))
-                die("worker: a request needs jobs of one Legacy mode (7 or 8)");
+            if ((next != MODE_NONCE4 && next != MODE_SUBSET4 && next != MODE_KEPT) || (mode && mode != next))
+                die("worker: a request needs jobs of one Legacy mode (7, 8 or 9)");
             mode = next;
             continue;
         }

@@ -10,6 +10,7 @@
  * The hits and their order are the same: launches run in order of the tries, and the hits of each are sorted. Built by
  * build.sh on Apple silicon. */
 #define QSB_HOST_BUILD
+#define QSB_NO_KEPT                          /* mode 9 (kept.h) has no kernel in search.metal */
 #include "metal_shim.h"
 #define main qsb_search_main
 #include "search.cu"
