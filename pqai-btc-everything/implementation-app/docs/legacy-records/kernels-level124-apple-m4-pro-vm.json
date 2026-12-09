@@ -1,0 +1,254 @@
+{
+ "level": 124,
+ "machine": "arm64",
+ "processor": "arm",
+ "system": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+ "cores": 12,
+ "started": "2026-12-09T03:19:20-0800",
+ "solver": "search_armsha_cpu",
+ "nonce tries a second": {
+  "solver": {
+   "median": 81840078.04878049,
+   "least": 72944417.39130434,
+   "most": 87154368.83116883
+  },
+  "kernel": {
+   "median": 106864823.65728195,
+   "least": 102212954.58973068,
+   "most": 108100366.45912091
+  }
+ },
+ "spends": [
+  {
+   "solver": {
+    "seconds": 14.644441583994194,
+    "nonces": 2,
+    "nonce_tries": 392632141
+   },
+   "nonce kernel": {
+    "seconds": 12.855756999997539,
+    "nonces": 2,
+    "nonce_tries": 394199040
+   },
+   "fused subsets": {
+    "seconds": 9.088176083008875,
+    "nonces": 2,
+    "nonce_tries": 392632141
+   },
+   "kernels": {
+    "seconds": 6.212768625002354,
+    "nonces": 2,
+    "nonce_tries": 243204096
+   },
+   "kernels, prepared": {
+    "seconds": 3.114542415991309,
+    "nonces": 2,
+    "nonce_tries": 243204096,
+    "prepare_seconds": 3.3283999170089373
+   }
+  },
+  {
+   "nonce kernel": {
+    "seconds": 5.785749667003984,
+    "nonces": 1,
+    "nonce_tries": 176095232
+   },
+   "fused subsets": {
+    "seconds": 4.251816082993173,
+    "nonces": 1,
+    "nonce_tries": 174995788
+   },
+   "kernels": {
+    "seconds": 3.1125310420029564,
+    "nonces": 1,
+    "nonce_tries": 83820544
+   },
+   "kernels, prepared": {
+    "seconds": 1.0634621659992263,
+    "nonces": 1,
+    "nonce_tries": 83820544,
+    "prepare_seconds": 3.3152554999978747
+   },
+   "solver": {
+    "seconds": 6.344698665998294,
+    "nonces": 1,
+    "nonce_tries": 174995788
+   }
+  },
+  {
+   "fused subsets": {
+    "seconds": 9.598029333006707,
+    "nonces": 4,
+    "nonce_tries": 414205772
+   },
+   "kernels": {
+    "seconds": 6.2901273330062395,
+    "nonces": 4,
+    "nonce_tries": 197066752
+   },
+   "kernels, prepared": {
+    "seconds": 3.346184998998069,
+    "nonces": 4,
+    "nonce_tries": 197066752,
+    "prepare_seconds": 3.026372416992672
+   },
+   "solver": {
+    "seconds": 25.727004249987658,
+    "nonces": 4,
+    "nonce_tries": 414205772
+   },
+   "nonce kernel": {
+    "seconds": 24.647514833995956,
+    "nonces": 4,
+    "nonce_tries": 415170560
+   }
+  },
+  {
+   "kernels": {
+    "seconds": 8.142464832999394,
+    "nonces": 5,
+    "nonce_tries": 343867392
+   },
+   "kernels, prepared": {
+    "seconds": 5.405857000005199,
+    "nonces": 5,
+    "nonce_tries": 343867392,
+    "prepare_seconds": 3.1940041249908973
+   },
+   "solver": {
+    "seconds": 28.17896866700903,
+    "nonces": 5,
+    "nonce_tries": 352202101
+   },
+   "nonce kernel": {
+    "seconds": 26.27903662499739,
+    "nonces": 5,
+    "nonce_tries": 352256000
+   },
+   "fused subsets": {
+    "seconds": 8.941733750005369,
+    "nonces": 5,
+    "nonce_tries": 352202101
+   }
+  },
+  {
+   "kernels, prepared": {
+    "seconds": 0.8467726659873733,
+    "nonces": 1,
+    "nonce_tries": 58654720,
+    "prepare_seconds": 3.0311927090078825
+   },
+   "solver": {
+    "seconds": 8.550256792004802,
+    "nonces": 1,
+    "nonce_tries": 94771998
+   },
+   "nonce kernel": {
+    "seconds": 8.31666425000003,
+    "nonces": 1,
+    "nonce_tries": 96403456
+   },
+   "fused subsets": {
+    "seconds": 4.03905345799285,
+    "nonces": 1,
+    "nonce_tries": 94771998
+   },
+   "kernels": {
+    "seconds": 3.454645707999589,
+    "nonces": 1,
+    "nonce_tries": 58654720
+   }
+  },
+  {
+   "solver": {
+    "seconds": 20.40624579200812,
+    "nonces": 3,
+    "nonce_tries": 372442548
+   },
+   "nonce kernel": {
+    "seconds": 19.652681042003678,
+    "nonces": 3,
+    "nonce_tries": 373227520
+   },
+   "fused subsets": {
+    "seconds": 8.51722283300478,
+    "nonces": 3,
+    "nonce_tries": 372442548
+   },
+   "kernels": {
+    "seconds": 7.530410583000048,
+    "nonces": 3,
+    "nonce_tries": 373227520
+   },
+   "kernels, prepared": {
+    "seconds": 4.407369374996051,
+    "nonces": 3,
+    "nonce_tries": 373227520,
+    "prepare_seconds": 3.023712833004538
+   }
+  },
+  {
+   "nonce kernel": {
+    "seconds": 5.090454916993622,
+    "nonces": 1,
+    "nonce_tries": 322895872
+   },
+   "fused subsets": {
+    "seconds": 4.908560875002877,
+    "nonces": 1,
+    "nonce_tries": 321527538
+   },
+   "kernels": {
+    "seconds": 2.241291792000993,
+    "nonces": 1,
+    "nonce_tries": 117374976
+   },
+   "kernels, prepared": {
+    "seconds": 1.2924956250062678,
+    "nonces": 1,
+    "nonce_tries": 117374976,
+    "prepare_seconds": 3.151210291995085
+   },
+   "solver": {
+    "seconds": 6.255659916991135,
+    "nonces": 1,
+    "nonce_tries": 321527538
+   }
+  },
+  {
+   "fused subsets": {
+    "seconds": 9.776899792006589,
+    "nonces": 4,
+    "nonce_tries": 435606401
+   },
+   "kernels": {
+    "seconds": 8.193081667006481,
+    "nonces": 4,
+    "nonce_tries": 381616128
+   },
+   "kernels, prepared": {
+    "seconds": 4.973087708000094,
+    "nonces": 4,
+    "nonce_tries": 381616128,
+    "prepare_seconds": 3.029751334004686
+   },
+   "solver": {
+    "seconds": 26.457103291992098,
+    "nonces": 4,
+    "nonce_tries": 435606401
+   },
+   "nonce kernel": {
+    "seconds": 26.091152542008786,
+    "nonces": 4,
+    "nonce_tries": 436142080
+   }
+  }
+ ],
+ "total seconds": {
+  "solver": 136.56437895998533,
+  "nonce kernel": 128.71901087700098,
+  "fused subsets": 59.12149220702122,
+  "kernels": 45.177321583018056,
+  "kernels, prepared": 24.44977195498359
+ }
+}
