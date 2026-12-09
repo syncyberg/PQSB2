@@ -15,16 +15,17 @@ import os
 import random
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_fixtures as fixtures  # noqa: E402
 import legacy_search  # noqa: E402
-from qsb2 import cli, kernels, legacy, legacy_four_solver as on_solver, legacy_fused  # noqa: E402
+from qsb2 import cli, kernels, legacy, legacy_four_solver as on_solver, legacy_fused, legacy_nonce  # noqa: E402
 
 SEQUENCES = (7, 123_456, 4_000_000_000)
 LOCKTIME = 500_000_000
-BUILT = kernels.built('fused_kernel')
-NEEDS = 'the fused kernel or the solver is not built: run solver/build.sh'
+BUILT = kernels.built('fused_kernel') and kernels.built('nonce_kernel')
+NEEDS = 'the kernels or the solver are not built: run solver/build.sh'
 
 
 def components(lock, pre, sequence):
@@ -125,6 +126,21 @@ class FusedSearch(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(fixtures.result(self.search(*case)), want[name])
 
+    def test_the_same_result_with_the_solvers_nonces(self):
+        want = legacy_search.expected()
+        for name, *case in fixtures.cases()[::3]:
+            with self.subTest(case=name):
+                self.assertEqual(fixtures.result(self.search(*case, nonce_solver=fixtures.cpu_solver())), want[name])
+
+    def test_the_same_result_with_the_solver_for_the_subsets(self):
+        """The way of a lock the subset kernel cannot take: the kernel's nonces, the solver for each component."""
+        want = legacy_search.expected()
+        for name, *case in fixtures.small_cases()[::4]:
+            with mock.patch.object(legacy_fused, 'Subsets', side_effect=ValueError), self.subTest(case=name):
+                found = self.search(*case)
+                self.assertIn('subset_tries', found[3])
+                self.assertEqual(fixtures.result(found), want[name])
+
     def test_the_same_result_with_small_pieces_and_little_memory(self):
         """Pieces of 64 ranks make the small locks' searches jump over taken entries and cut across kept pieces."""
         want = legacy_search.expected()
@@ -163,7 +179,7 @@ class FusedSearch(unittest.TestCase):
             tx, sol = cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=fixtures.cpu_solver(), kernels=True)
             self.assertEqual((tx.inputs[0].sequence, tx.locktime, sol['pick'], sol['subs']),
                              (want[name]['sequence'], want[name]['locktime'], want[name]['pick'], want[name]['subs']))
-            self.assertIn('alone' if name == 'unequal-1' else 'and the subset kernel', lines[-1])
+            self.assertIn('the subset kernel does not take this lock' if name == 'unequal-1' else 'found by the kernels', lines[-1])
         with self.assertRaises(SystemExit):
             cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how='python', kernels=True)
 

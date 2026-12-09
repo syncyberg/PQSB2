@@ -1,9 +1,10 @@
 """The search of the legacy lock with four components with the subset hashes of components 1, 2 and 3 shared.
 
-Same inputs and same result as legacy_four_solver.search. The nonces come from the solver's mode 7, a batch a run
-as there. The subset search is one pass over the subsets in rank order at each nonce, by a kernel in this process
-(solver/fused_kernel.cpp): a subset is hashed once for the three components, and the part of the hash that does not
-depend on the nonce is kept in memory for the next nonce.
+Same inputs and same result as legacy_four_solver.search. The nonces come from the kernel of legacy_nonce, one at a
+time as the spend needs them (or, when a solver is named for them, from its mode 7, a batch a run as in
+legacy_four_solver.search). The subset search is one pass over the subsets in rank order at each nonce, by a kernel
+in this process (solver/fused_kernel.cpp): a subset is hashed once for the three components, and the part of the
+hash that does not depend on the nonce is kept in memory for the next nonce.
 
 The rule of legacy_four_solver.search is applied to the hits of that pass: component 1 takes its first passing
 subset, component 2 its first one that shares no entry with component 1's, component 3 its first one that shares
@@ -13,15 +14,14 @@ The kept part depends on the lock and the outpoint it is funded at, not on the o
 be computed ahead of the spend (prepare) and used by any number of searches at that outpoint.
 
 The pass needs the three components to open the same number of entries, which every level but 140 does; a lock
-that does not is searched on the solver as before.
+that does not is searched with the kernel's nonces and the solver's subsets (legacy_nonce.search).
 """
 import ctypes
 import functools
 import time
 
-from . import kernels, legacy, legacy_four_solver as on_solver
+from . import kernels, legacy, legacy_four_solver as on_solver, legacy_nonce
 from .legacy import SEQ_END
-from .solver import default_solver
 
 CACHE_BYTES = 4 << 30       # the most memory for kept hash states: 32 bytes a subset, 2.33 GB at level 124
 PIECE = 1 << 13             # ranks a thread of the kernel takes at a time; hash states are kept by whole pieces
@@ -190,12 +190,11 @@ def prepare(lock, outpoint, cache_bytes=CACHE_BYTES):
 
 
 def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, cache_bytes=CACHE_BYTES,
-           piece=PIECE, subsets=None):
+           piece=PIECE, subsets=None, nonce_solver=None):
     """(sequence, locktime, sol, figures), sol as legacy_four_solver.search returns it. solver: the solver's path,
-    for the nonces, and for the whole search of a lock the kernel does not handle; the one built in solver/ by
-    default. subsets: what prepare returned for this lock and outpoint; it is left open."""
-    solver = solver or on_solver.default_legacy_solver() or default_solver()
-    if not solver: raise SystemExit('no solver for the nonces: run solver/build.sh')
+    used only for the subsets of a lock the kernel does not handle; the one built in solver/ by default. subsets:
+    what prepare returned for this lock and outpoint; it is left open. nonce_solver: a solver whose mode 7 finds the
+    nonces, in place of the kernel in this process."""
     start = time.time()
     own = subsets is None
     if own:
@@ -203,11 +202,13 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
             if not fusable(lock): raise ValueError('the components open different numbers of entries')
             subsets = Subsets(lock, outpoint, cache_bytes, piece=piece)
         except ValueError:
-            return on_solver.search(lock, outpoint, outputs, solver, log, locktime)
+            if nonce_solver: return on_solver.search(lock, outpoint, outputs, nonce_solver, log, locktime)
+            return legacy_nonce.search(lock, outpoint, outputs, solver, log, locktime)
     before = subsets.finished
     pre = legacy._Pre(outpoint, outputs)
-    fig = dict(nonce_tries=0, nonce_seconds=0.0, nonces=0, subset_hashes=0, cached=0, seconds=0.0, solver=solver, runs=0)
-    nonces = solver_nonces(lock, pre, locktime, solver, fig, log)
+    fig = dict(nonce_tries=0, nonce_seconds=0.0, nonces=0, subset_hashes=0, cached=0, seconds=0.0, solver=nonce_solver, runs=0)
+    if nonce_solver: nonces = solver_nonces(lock, pre, locktime, nonce_solver, fig, log)
+    else: nonces = legacy_nonce.nonces(lock, pre, locktime, fig)
     try:
         for sequence, at, j0 in nonces:
             fig['nonces'] += 1

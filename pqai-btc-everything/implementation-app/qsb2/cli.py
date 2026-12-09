@@ -45,9 +45,9 @@ sets the CPU build's threads (every core by default); on the legacy commands --c
 component's ranks the CPU build takes (measured at the start by default). rate --hybrid prints each solver's rate alone,
 both at once and their sum. Without --hybrid every command searches as before.
 
---kernels, on legacy spend and demo: the subsets of components 1, 2 and 3 come from a kernel in this process that
-hashes each subset once for the three (qsb2/legacy_fused.py), the nonces from the solver as before (--solver PATH
-names it). The spend is the one the search on the solver finds.
+--kernels, on legacy spend and demo: the nonces and the subsets come from kernels in this process
+(qsb2/legacy_nonce.py, qsb2/legacy_fused.py); the solver (--solver PATH names it) is used only for the subsets of a
+lock the subset kernel does not take. The spend is the one the search on the solver finds.
 
 LOCK.json holds the secrets: it is written with mode 600 and must never be committed or shared. A lock is spent
 once: the tools refuse a second, different spend, which would show more openings.
@@ -546,17 +546,19 @@ def legacy_search_how(lock, how=None):
 
 
 def _legacy_kernels_search(lock, outpoint, outputs, how, log):
-    """legacy spend and demo --kernels: the subsets from the fused kernel, the nonces from the solver
-    (legacy_fused.search)."""
+    """legacy spend and demo --kernels: the nonces and the subsets from the kernels in this process
+    (legacy_fused.search); for a lock the subset kernel does not take, the subsets from the solver."""
     seq, lt, sol, fig = legacy_fused.search(lock, outpoint, outputs, how, log=log)
-    if 'subset_hashes' not in fig:                           # a lock the kernel does not take: the solver's search
-        log(f'  found by {os.path.basename(fig["solver"])} alone in {fig["seconds"]:.1f} s (the subset kernel does not take '
-            f'this lock): {fig["nonce_tries"]:,} nonce tries; scalars {sol["pick"]}')
+    if 'subset_hashes' not in fig:
+        s = fig['solver_seconds']
+        log(f'  found by the nonce kernel and {os.path.basename(fig["solver"])} in {fig["seconds"]:.1f} s (the subset kernel does '
+            f'not take this lock; {s[0]:.1f} s nonce in the kernel, {", ".join(f"{x:.1f}" for x in s[1:])} s subsets in the '
+            f'solver): {fig["nonce_tries"]:,} nonce tries, {", ".join(f"{x:,}" for x in fig["subset_tries"])} subset tries, each '
+            f'up to its hit; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     else:
-        log(f'  found by {os.path.basename(fig["solver"])} and the subset kernel in {fig["seconds"]:.1f} s ({fig["nonce_seconds"]:.1f} s '
-            f'nonce in the solver): {fig["nonce_tries"]:,} nonce tries, {fig["subset_hashes"]:,} subsets hashed, each for the '
-            f'three components; {fig["cached"]:,} hash states kept; {fig["nonces"]} nonce(s) that passed component 0; '
-            f'scalars {sol["pick"]}')
+        log(f'  found by the kernels in {fig["seconds"]:.1f} s ({fig["nonce_seconds"]:.1f} s nonce): {fig["nonce_tries"]:,} nonce '
+            f'tries, {fig["subset_hashes"]:,} subsets hashed, each for the three components; {fig["cached"]:,} hash states '
+            f'kept; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     return seq, lt, sol, fig
 
 
