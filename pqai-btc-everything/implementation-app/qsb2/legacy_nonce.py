@@ -1,14 +1,23 @@
 """The nonces of a spend of the legacy lock with four components from a kernel in this process (solver/nonce_kernel.cpp),
-in the order of the search on the solver.
+in one of two orders.
 
-legacy_four_solver.search takes the sequence numbers that pass component 0 in ascending order at one locktime, then
-goes on to the next locktime. The kernel reports every passing sequence number of a range, so taking its reports in
-turn gives the same nonces, and none is searched for that the spend does not come to need. A try costs fewer blocks
-than the solver's mode 7: the rounds over the words in front of the sequence number are done once, and most tries
-are dropped from the leading 64 bits of the two digests.
+A nonce is a sequence number and a locktime. The kernel reports every passing value of a range of one of the two
+with the other fixed, so taking its reports in turn gives the nonces in order, and none is searched for that the
+spend does not come to need. A try costs fewer blocks than the solver's mode 7: the rounds over the words in front
+of the number searched over are done once, and most tries are dropped from the leading 64 bits of the two digests.
 
-`search` is the whole search with these nonces: the subsets of components 1, 2 and 3 still come from the solver, in
-the steps of legacy_four_solver.search, so it returns what that search returns. Every report is checked in Python.
+'sequence' is the order of legacy_four_solver.search: the sequence numbers that pass component 0 in ascending order
+at one locktime, then the next locktime. The nonces, and so the spend, are that search's.
+
+'locktime' turns the two around: the locktimes in ascending order at one sequence number, LOCKTIMES of them from the
+first, then the next sequence number. The spend is as valid, with another nonce than the search on the solver
+finds: what the signer publishes is not what it published before. It is cheaper to search: the locktime comes later
+in the two preimages than the sequence number, at level 124 in the last 64-byte block of both, so a try hashes about
+four blocks instead of six. Every locktime tried is a time before 2020, in the past as the solver's is.
+
+`search` is the whole search with these nonces and the solver's subsets: components 1, 2 and 3 in the steps of
+legacy_four_solver.search, so in the order 'sequence' it returns what that search returns. Every report is checked in
+Python.
 """
 import ctypes
 import functools
@@ -21,9 +30,11 @@ from .legacy import SEQ_END
 from .solver import default_solver
 from .tx import varint
 
-FIRST_CALL = 1 << 16        # sequence numbers in the first call of the kernel at a locktime; each call after it
-CALL = 1 << 22              # takes twice as many, up to this
+FIRST_CALL = 1 << 16        # values in the first call of a kernel; each call after it takes twice as many, up to
+CALL = 1 << 22              # this
 MAX_HITS = 1 << 10
+ORDERS = ('sequence', 'locktime')
+LOCKTIMES = 1 << 30         # locktimes searched at one sequence number: 34 years of seconds
 
 
 class _Hit(ctypes.Structure):
@@ -48,9 +59,9 @@ def _be(x):
 
 
 class Kernel:
-    """The search over the four bytes of a sequence number between two fixed parts of two preimages.
+    """The search over four bytes, a number, between two fixed parts of two preimages.
 
-    whole, after: the preimages of z1 and z0 up to the sequence number. rest: what follows it in both.
+    whole, after: the preimages of z1 and z0 up to the number. rest: what follows it in both.
     keys, meta: a sorted table of scalars and the (j, e) of each, as Lock.table gives them. a, L: the bounds."""
 
     def __init__(self, whole, after, rest, keys, meta, a, L, threads=0):
@@ -66,7 +77,7 @@ class Kernel:
             self.kernel = None
 
     def scan(self, start, count):
-        """[(sequence, j, e)] that pass among start .. start + count - 1, ascending, and the count scanned: fewer
+        """[(number, j, e)] that pass among start .. start + count - 1, ascending, and the count scanned: fewer
         than asked for when the hits would not fit."""
         while True:
             found = self.lib.nk_search(self.kernel, start, count, self.hits, MAX_HITS)
@@ -75,43 +86,67 @@ class Kernel:
             count = max(1, count // 2)
 
 
-def at_locktime(lock, pre, locktime, threads=0):
-    """The kernel of a lock's component 0 at one transaction and locktime. threads: every core when 0."""
+def _kernel(lock, pre, before, rest, threads):
+    """The kernel of a lock's component 0 at one transaction: `before` follows the script code in both preimages,
+    then the number searched over, then `rest`. threads: every core when 0."""
     whole, after = on_solver._codes(lock)
     keys, meta = lock.table(0)
     a, L = on_solver.pr.bounds(lock.D[0])
-    return Kernel(pre.head + varint(len(whole)) + whole, pre.head + varint(len(after)) + after,
-                  pre.outs + struct.pack('<II', locktime, 1), keys, meta, a, L, threads)
+    return Kernel(pre.head + varint(len(whole)) + whole + before, pre.head + varint(len(after)) + after + before,
+                  rest, keys, meta, a, L, threads)
 
 
-def nonces(lock, pre, locktime, fig):
-    """(sequence, locktime, j0) of the nonces that pass component 0, in the order of the search on the solver; each
-    is checked in Python. fig: nonce_tries and nonce_seconds are added to."""
+def at_locktime(lock, pre, locktime, threads=0):
+    """The kernel over the sequence number, at one locktime."""
+    return _kernel(lock, pre, b'', pre.outs + struct.pack('<II', locktime, 1), threads)
+
+
+def at_sequence(lock, pre, sequence, threads=0):
+    """The kernel over the locktime, at one sequence number."""
+    return _kernel(lock, pre, struct.pack('<I', sequence) + pre.outs, struct.pack('<I', 1), threads)
+
+
+def _passing(kernel, first, end, fig):
+    """(number, j, e) of the kernel's reports among first .. end - 1, ascending."""
+    at, count = first, FIRST_CALL
+    while at < end:
+        start = time.perf_counter()
+        found, scanned = kernel.scan(at, min(count, end - at))
+        fig['nonce_seconds'] += time.perf_counter() - start
+        fig['nonce_tries'] += scanned
+        yield from found
+        at += scanned
+        count = min(2 * count, CALL)
+
+
+def nonces(lock, pre, locktime, fig, order='sequence'):
+    """(sequence, locktime, j0) of the nonces that pass component 0, in the order named; each is checked in Python.
+    locktime: the first one. fig: nonce_tries and nonce_seconds are added to."""
+    if order not in ORDERS: raise ValueError(f'no such order of nonces: {order}')
+    by_locktime, locktimes = order == 'locktime', LOCKTIMES
+    if by_locktime and locktime + locktimes > 1 << 32: raise ValueError('the locktimes do not fit in four bytes')
+    sequence = 0
     while True:
-        kernel = at_locktime(lock, pre, locktime)
+        kernel = at_sequence(lock, pre, sequence) if by_locktime else at_locktime(lock, pre, locktime)
         try:
-            sequence, count = 0, FIRST_CALL
-            while sequence < SEQ_END:
-                start = time.perf_counter()
-                found, scanned = kernel.scan(sequence, min(count, SEQ_END - sequence))
-                fig['nonce_seconds'] += time.perf_counter() - start
-                fig['nonce_tries'] += scanned
-                for passing, j, e in found:
-                    if on_solver.nonce_hit(lock, pre, passing, locktime) != (j, e):
-                        raise RuntimeError(f'the kernel reported sequence {passing}, which does not pass')
-                    yield passing, locktime, j
-                sequence += scanned
-                count = min(2 * count, CALL)
+            first, end = (locktime, locktime + locktimes) if by_locktime else (0, SEQ_END)
+            for number, j, e in _passing(kernel, first, end, fig):
+                nonce = (sequence, number) if by_locktime else (number, locktime)
+                if on_solver.nonce_hit(lock, pre, *nonce) != (j, e):
+                    raise RuntimeError(f'the kernel reported the nonce {nonce}, which does not pass')
+                yield (*nonce, j)
         finally:
             kernel.close()
-        locktime += 1
+        if not by_locktime: locktime += 1
+        elif sequence + 1 < SEQ_END: sequence += 1
+        else: raise RuntimeError('no sequence number is left')
 
 
-def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000):
-    """(sequence, locktime, sol, figures), as legacy_four_solver.search returns them and with the same sol: the nonces
-    from the kernel, the subsets of each component from the solver, in the steps of that search. As there, component
-    1 takes the nonces a batch at a time in one run of the solver, which changes how often the solver starts and not
-    the result. solver: the solver's path; the one built in solver/ by default."""
+def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, order='sequence'):
+    """(sequence, locktime, sol, figures), as legacy_four_solver.search returns them and, in the order 'sequence',
+    with the same sol: the nonces from the kernel, the subsets of each component from the solver, in the steps of
+    that search. As there, component 1 takes the nonces a batch at a time in one run of the solver, which changes
+    how often the solver starts and not the result. solver: the solver's path; the one built in solver/ by default."""
     solver = solver or default_solver()
     if not solver: raise SystemExit('no solver for the subset components: run solver/build.sh')
     start = time.time()
@@ -119,7 +154,7 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
     batch = on_solver.nonce_batch(lock)
     fig = dict(nonce_tries=0, nonce_seconds=0.0, subset_tries=[0, 0, 0], nonces=0, seconds=0.0,
                solver_seconds=[0.0, 0.0, 0.0, 0.0], solver=solver, batch=batch, runs=0)
-    found = nonces(lock, pre, locktime, fig)
+    found = nonces(lock, pre, locktime, fig, order)
     pending = []
     try:
         while True:

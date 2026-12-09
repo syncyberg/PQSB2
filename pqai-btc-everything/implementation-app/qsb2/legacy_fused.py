@@ -1,8 +1,9 @@
 """The search of the legacy lock with four components with the subset hashes of components 1, 2 and 3 shared.
 
 Same inputs and same result as legacy_four_solver.search. The nonces come from the kernel of legacy_nonce, one at a
-time as the spend needs them (or, when a solver is named for them, from its mode 7, a batch a run as in
-legacy_four_solver.search). The subset search is one pass over the subsets in rank order at each nonce, by a kernel
+time as the spend needs them, in that search's order unless another is asked for (order='locktime': a spend as valid
+with another nonce, found in less time); or, when a solver is named for them, from its mode 7, a batch a run as in
+legacy_four_solver.search. The subset search is one pass over the subsets in rank order at each nonce, by a kernel
 in this process (solver/fused_kernel.cpp): a subset is hashed once for the three components, and the part of the
 hash that does not depend on the nonce is kept in memory for the next nonce.
 
@@ -243,11 +244,14 @@ def prepare(lock, outpoint, cache_bytes=CACHE_BYTES):
 
 
 def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, cache_bytes=CACHE_BYTES,
-           piece=PIECE, subsets=None, nonce_solver=None):
+           piece=PIECE, subsets=None, nonce_solver=None, order='sequence'):
     """(sequence, locktime, sol, figures), sol as legacy_four_solver.search returns it. solver: the solver's path,
     used only for the subsets of a lock the kernel does not handle; the one built in solver/ by default. subsets:
     what prepare returned for this lock and outpoint; it is left open. nonce_solver: a solver whose mode 7 finds the
-    nonces, in place of the kernel in this process."""
+    nonces, in place of the kernel in this process. order: of the kernel's nonces (legacy_nonce); 'sequence' gives
+    the result of legacy_four_solver.search, 'locktime' the first nonce in the other order, with the same rule for
+    the subsets."""
+    if nonce_solver and order != 'sequence': raise ValueError("a solver finds the nonces in the order 'sequence' only")
     start = time.time()
     own = subsets is None
     if own:
@@ -255,12 +259,12 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
             subsets = subsets_of(lock, outpoint, cache_bytes, piece)
         except ValueError:
             if nonce_solver: return on_solver.search(lock, outpoint, outputs, nonce_solver, log, locktime)
-            return legacy_nonce.search(lock, outpoint, outputs, solver, log, locktime)
+            return legacy_nonce.search(lock, outpoint, outputs, solver, log, locktime, order)
     before = subsets.finished
     pre = legacy._Pre(outpoint, outputs)
     fig = dict(nonce_tries=0, nonce_seconds=0.0, nonces=0, subset_hashes=0, cached=0, seconds=0.0, solver=nonce_solver, runs=0)
     if nonce_solver: nonces = solver_nonces(lock, pre, locktime, nonce_solver, fig, log)
-    else: nonces = legacy_nonce.nonces(lock, pre, locktime, fig)
+    else: nonces = legacy_nonce.nonces(lock, pre, locktime, fig, order)
     try:
         for sequence, at, j0 in nonces:
             fig['nonces'] += 1
