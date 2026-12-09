@@ -14,8 +14,8 @@
 
     legacy new LOCK.json --level 124 [--D 58] [--network N]   the legacy lock with four components
     legacy fundtx LOCK.json --input TXID:V --input-sats S --value V --change ADDR --fee F [--key KEY.json --prev PREV.hex]
-    legacy spend LOCK.json --funding FUND.hex --to ADDR --fee F [--output N | --outpoint TXID:N] [--solver PATH | --python | --hybrid | --kernels]
-    legacy demo [--level 124] [--D 58] [--solver PATH | --python | --hybrid | --kernels]   funded, spent and mined on regtest
+    legacy spend LOCK.json --funding FUND.hex --to ADDR --fee F [--output N | --outpoint TXID:N] [--solver PATH | --python | --hybrid | --kernels | --split]
+    legacy demo [--level 124] [--D 58] [--solver PATH | --python | --hybrid | --kernels | --split]   funded, spent and mined on regtest
     legacy rate [--solver PATH] [--quick] [--hybrid]   the search's rates here (Python's, or the solver's), and the time to sign at each level
 
     scan [--from HEIGHT] [--index explorer/index.json] [--follow] [--interval S] [--mempool] [--datadir DIR | --cookie FILE] [--rpc-url URL]
@@ -48,6 +48,11 @@ both at once and their sum. Without --hybrid every command searches as before.
 --kernels, on legacy spend and demo: the nonces and the subsets come from kernels in this process
 (qsb2/legacy_nonce.py, qsb2/legacy_fused.py); the solver (--solver PATH names it) is used only for the subsets of a
 lock the subset kernel does not take. The spend is the one the search on the solver finds.
+
+--split, on legacy spend and demo: the search divided by phase between a GPU and the CPU. The nonces come from a GPU
+build of the solver (search, else search_metal; --solver PATH names it), one process for the whole search where the
+build can be kept running; the subsets come from the kernels in this process (qsb2/legacy_fused.py, split_search).
+The spend is the one the search on the solver finds. --hybrid, by contrast, gives both builds a part of every phase.
 
 LOCK.json holds the secrets: it is written with mode 600 and must never be committed or shared. A lock is spent
 once: the tools refuse a second, different spend, which would show more openings.
@@ -561,12 +566,34 @@ def _legacy_kernels_search(lock, outpoint, outputs, how, log):
     return seq, lt, sol, fig
 
 
-def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None, persistent=False, kernels=False):
+def _legacy_split_search(lock, outpoint, outputs, how, log):
+    """legacy spend and demo --split: the nonces from a GPU build of the solver, the subsets from the kernels in this
+    process (legacy_fused.split_search). how: the GPU build; by default the one in solver/."""
+    path = how or solver.default_solver()
+    if not path or (not how and solver.is_cpu(path)):
+        sys.exit('--split needs a GPU build of the solver for the nonces: run solver/build.sh where there is one, or name it with --solver')
+    seq, lt, sol, fig = legacy_fused.split_search(lock, outpoint, outputs, path, log=log)
+    if 'subset_hashes' not in fig:
+        log(f'  found by {os.path.basename(path)} alone in {fig["seconds"]:.1f} s (the subset kernel does not take this lock): '
+            f'{fig["nonce_tries"]:,} nonce tries; scalars {sol["pick"]}')
+    else:
+        log(f'  found by {os.path.basename(path)} and the subset kernel in {fig["seconds"]:.1f} s ({fig["nonce_seconds"]:.1f} s nonce '
+            f'in the solver, {fig["runs"]} request(s), {fig.get("process_starts", fig["runs"])} start(s)): {fig["nonce_tries"]:,} '
+            f'nonce tries, {fig["subset_hashes"]:,} subset hashes finished; {fig["cached"]:,} hash states kept; '
+            f'{fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
+    return seq, lt, sol, fig
+
+
+def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None, persistent=False, kernels=False, split=False):
     if kernels and (pair or how == 'python'): sys.exit('--kernels is a search of its own: not with --hybrid or --python')
+    if split and (pair or kernels or persistent or how == 'python'):
+        sys.exit('--split is a search of its own: not with --hybrid, --kernels, --persistent-solver or --python')
     path = None if pair else legacy_search_how(lock, how)
     if persistent and (pair or kernels or not path):
         raise ValueError("--persistent-solver requires a single CPU/CUDA solver")
-    if kernels:
+    if split:
+        seq, lt, sol, fig = _legacy_split_search(lock, outpoint, outputs, how, log)
+    elif kernels:
         seq, lt, sol, fig = _legacy_kernels_search(lock, outpoint, outputs, how, log)
     elif pair:
         seq, lt, sol, fig = hybrid.search_legacy(lock, outpoint, outputs, pair['gpu'], pair['cpu'], log=log,
@@ -624,7 +651,7 @@ def _build_legacy_spend(a, d):
     if outputs[0][0] < 546: sys.exit('the fee leaves too little to pay out')
     print(f'funding {fid}:{vout}, {amt:,} sats; paying {outputs[0][0]:,}, fee {a.fee:,}')
     tx, _ = legacy_build_spend(lock, (fid, vout), outputs, how='python' if a.python else a.solver, pair=pair,
-                               persistent=getattr(a, 'persistent_solver', False), kernels=a.kernels)
+                               persistent=getattr(a, 'persistent_solver', False), kernels=a.kernels, split=a.split)
     raw = tx.serialize().hex()
     good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
     c = check.consensus(raw, fund_hex, vout)
@@ -657,9 +684,10 @@ def cmd_legacy_demo(a):
         path = legacy_search_how(lock, how)
         if pair: print(f'search: hybrid, {_pair_names(pair)}')
         elif a.kernels: print('search: the kernels in this process (--kernels)')
+        elif a.split: print('search: the nonces on a GPU build of the solver, the subsets on the kernels in this process (--split)')
         else: print(f'search: {os.path.basename(path) if path else "Python on every core"}')
         tx, subs = legacy_build_spend(lock, (fid, vout), outputs, how=how, pair=pair,
-                                     persistent=getattr(a, 'persistent_solver', False), kernels=a.kernels)
+                                     persistent=getattr(a, 'persistent_solver', False), kernels=a.kernels, split=a.split)
         raw = tx.serialize().hex()
         good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
         print(f'spend: {len(raw) // 2:,} bytes, {len(_scriptsig_stack(tx))} items; model: {why}, peak stack {peak}; '
@@ -855,6 +883,8 @@ def main(argv=None):
     s.add_argument('--python', action='store_true', help='search in Python on every core')
     s.add_argument('--persistent-solver', action='store_true', help='keep one CPU/CUDA solver process for this search')
     s.add_argument('--kernels', action='store_true', help='search with the kernels in this process (qsb2/kernels.py), built by solver/build.sh')
+    s.add_argument('--split', action='store_true', help='the nonces on a GPU build of the solver (--solver names it), the subsets '
+                                                    'on the kernels in this process')
     _hybrid_flags(s, share=True)
     s = l.add_parser('rate'); s.add_argument('--solver', help='the solver\'s rates (legacy_four_solver.rates) instead of Python\'s')
     s.add_argument('--quick', action='store_true', help='fewer tries: a first look in seconds rather than minutes')
@@ -866,6 +896,8 @@ def main(argv=None):
     s.add_argument('--python', action='store_true', help='search in Python on every core, not with the solver')
     s.add_argument('--persistent-solver', action='store_true', help='keep one CPU/CUDA solver process for this search')
     s.add_argument('--kernels', action='store_true', help='search with the kernels in this process (qsb2/kernels.py), built by solver/build.sh')
+    s.add_argument('--split', action='store_true', help='the nonces on a GPU build of the solver (--solver names it), the subsets '
+                                                    'on the kernels in this process')
     _hybrid_flags(s, share=True)
     s = sub.add_parser('scan', help='the explorer\'s scanner (docs/explorer.md)'); scan.add_arguments(s)
     a = p.parse_args(argv)

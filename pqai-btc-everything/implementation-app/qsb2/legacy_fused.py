@@ -17,12 +17,17 @@ The pass needs the three components to open the same number of entries, which ev
 each component has a kernel of its own, with its own kept states as far as the memory goes (Parts): no hash is
 shared, but a later nonce still costs a component a few blocks a subset where its states are kept. A lock the kernel
 cannot take at all is searched with the kernel's nonces and the solver's subsets (legacy_nonce.search).
+
+split_search divides the search by phase between a GPU and this process: the nonces from a GPU build of the solver,
+which is far faster at them and stays running for the whole search, the subsets from the kernels here, which finish
+a kept hash state in a few blocks for the three components at once.
 """
 import ctypes
 import functools
 import time
 
 from . import kernels, legacy, legacy_four_solver as on_solver, legacy_nonce
+from .solver import build_name, persistent_solver
 from .legacy import SEQ_END
 
 CACHE_BYTES = 4 << 30       # the most memory for kept hash states: 32 bytes a subset, 2.33 GB at level 124
@@ -273,3 +278,21 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
     finally:
         nonces.close()
         if own: subsets.close()
+
+
+def split_search(lock, outpoint, outputs, nonce_solver, log=print, locktime=500_000_000, cache_bytes=CACHE_BYTES,
+                 subsets=None, worker_timeout=120):
+    """The search with its two phases on two devices: the nonces from `nonce_solver`, a GPU build of the solver
+    (mode 7, in the batches of legacy_four_solver.search), the subsets from the kernels in this process. Same result
+    as legacy_four_solver.search. The solver is one process for the whole search (solver.persistent_solver), so its
+    CUDA context is made once; the Metal build cannot be kept and starts once a batch of nonces. subsets: what
+    prepare returned for this lock and outpoint. A lock the subset kernel does not take is searched on the solver
+    alone. Returns (sequence, locktime, sol, figures)."""
+    if build_name(nonce_solver) == 'search_metal':
+        return search(lock, outpoint, outputs, None, log, locktime, cache_bytes, subsets=subsets, nonce_solver=nonce_solver)
+    start = time.monotonic()
+    with persistent_solver(nonce_solver, worker_timeout) as worker:
+        found = search(lock, outpoint, outputs, None, log, locktime, cache_bytes, subsets=subsets, nonce_solver=nonce_solver)
+    found[3].update(seconds=time.monotonic() - start, process_starts=1, worker_requests=worker.requests,
+                    worker_request_seconds=worker.request_seconds)
+    return found
