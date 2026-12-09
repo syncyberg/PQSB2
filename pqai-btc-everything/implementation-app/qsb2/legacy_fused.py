@@ -179,19 +179,32 @@ def solver_nonces(lock, pre, locktime, solver, fig, log=None):
             elif log: log(f'  a report at sequence {passing} that does not pass in Python: skipped')
 
 
+def prepare(lock, outpoint, cache_bytes=CACHE_BYTES):
+    """The subset search of a lock funded at `outpoint`, with its hash states computed as far as the memory goes:
+    for search(subsets=...), before the outputs of the spend are known. The states take 32 bytes a subset, 2.33 GB
+    at level 124; close() frees them. ValueError for a lock the kernel does not handle."""
+    if not fusable(lock): raise ValueError('the components open different numbers of entries')
+    subsets = Subsets(lock, outpoint, cache_bytes)
+    subsets.fill()
+    return subsets
+
+
 def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, cache_bytes=CACHE_BYTES,
-           piece=PIECE):
+           piece=PIECE, subsets=None):
     """(sequence, locktime, sol, figures), sol as legacy_four_solver.search returns it. solver: the solver's path,
     for the nonces, and for the whole search of a lock the kernel does not handle; the one built in solver/ by
-    default."""
+    default. subsets: what prepare returned for this lock and outpoint; it is left open."""
     solver = solver or on_solver.default_legacy_solver() or default_solver()
     if not solver: raise SystemExit('no solver for the nonces: run solver/build.sh')
     start = time.time()
-    try:
-        if not fusable(lock): raise ValueError('the components open different numbers of entries')
-        subsets = Subsets(lock, outpoint, cache_bytes, piece=piece)
-    except ValueError:
-        return on_solver.search(lock, outpoint, outputs, solver, log, locktime)
+    own = subsets is None
+    if own:
+        try:
+            if not fusable(lock): raise ValueError('the components open different numbers of entries')
+            subsets = Subsets(lock, outpoint, cache_bytes, piece=piece)
+        except ValueError:
+            return on_solver.search(lock, outpoint, outputs, solver, log, locktime)
+    before = subsets.finished
     pre = legacy._Pre(outpoint, outputs)
     fig = dict(nonce_tries=0, nonce_seconds=0.0, nonces=0, subset_hashes=0, cached=0, seconds=0.0, solver=solver, runs=0)
     nonces = solver_nonces(lock, pre, locktime, solver, fig, log)
@@ -201,9 +214,9 @@ def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000
             found = subsets.at(pre, sequence, at)
             if found:
                 picks, subs = found
-                fig.update(subset_hashes=subsets.finished, cached=subsets.cached(), seconds=time.time() - start)
+                fig.update(subset_hashes=subsets.finished - before, cached=subsets.cached(), seconds=time.time() - start)
                 return sequence, at, dict(pick=[j0] + picks, subs=subs), fig
             if log: log('  a component has no passing subset at this nonce: the next one')
     finally:
         nonces.close()
-        subsets.close()
+        if own: subsets.close()

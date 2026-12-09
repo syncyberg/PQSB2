@@ -7,7 +7,8 @@ instructions.
    looked up in each component's table (Component.z1, legacy._lookup); the kernel has to report the same (rank,
    component, scalar, sign) list, whatever it keeps in memory and however the ranks are cut into calls and pieces.
 2. The first subset in rank order without a taken entry.
-3. The search returns what legacy_four_solver.search returns (tests/legacy_search.py), and its spends are accepted.
+3. The search returns what legacy_four_solver.search returns (tests/legacy_search.py), and its spends are accepted;
+   the same from hash states prepared before the outputs are known.
 """
 import itertools
 import os
@@ -130,6 +131,24 @@ class FusedSearch(unittest.TestCase):
         for name, *case in fixtures.small_cases():
             with self.subTest(case=name):
                 self.assertEqual(fixtures.result(self.search(*case, piece=64, cache_bytes=32 * 1500)), want[name])
+
+    def test_the_same_result_from_states_prepared_before_the_outputs_are_known(self):
+        """One preparation at an outpoint serves spends with different outputs. (One output each: the solver takes
+        no more.)"""
+        for name, lock, outpoint, _ in fixtures.small_cases()[:9:3] + fixtures.cases()[-1:]:
+            subsets = legacy_fused.prepare(lock, outpoint)
+            try:
+                for outputs in ([(45_000, fixtures.PAY_TO)], [(31_000, b'\x00\x14' + bytes(range(20)))]):
+                    with self.subTest(case=name, value=outputs[0][0]):
+                        want = legacy_search.solver_search(lock, outpoint, outputs)
+                        self.assertEqual(fixtures.result(self.search(lock, outpoint, outputs, subsets=subsets)), want)
+            finally:
+                subsets.close()
+
+    def test_a_lock_the_kernel_does_not_take_is_not_prepared(self):
+        name, lock, outpoint, _ = next(case for case in fixtures.small_cases() if not legacy_fused.fusable(case[1]))
+        with self.assertRaises(ValueError):
+            legacy_fused.prepare(lock, outpoint)
 
     def test_the_spend_is_accepted_and_an_altered_one_refused(self):
         asked = False
