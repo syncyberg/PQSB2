@@ -3,6 +3,10 @@
 // With the SHA-256 instructions of 64-bit ARM a compression is a chain of sixteen steps, each waiting for the one
 // before; a core runs several such chains at once, so the functions named _x4 advance four states together.
 // Elsewhere the same functions are plain C++.
+//
+// The functions are written on a few operations that an instruction set has to give: a vector of four words, a
+// state as two such vectors, four rounds on a state from four schedule words with their constants added, and the
+// next four schedule words from the last sixteen.
 #ifndef PQSB_SHA256_LANES_H
 #define PQSB_SHA256_LANES_H
 
@@ -10,9 +14,11 @@
 #include <cstring>
 
 // PQSB_PLAIN_SHA leaves the instructions out where they exist, so that the plain C++ can be tested there.
-#if defined(__aarch64__) && (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO)) && !defined(PQSB_PLAIN_SHA)
+#if defined(PQSB_PLAIN_SHA)
+#elif defined(__aarch64__) && (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))
 #include <arm_neon.h>
 #define FK_ARM_SHA 1
+#define FK_LANES 1
 #endif
 
 namespace pqsb {
@@ -55,94 +61,94 @@ inline void rounds(uint32_t v[8], const uint32_t* kw, int from, int to) {
     v[0] = a; v[1] = b; v[2] = c; v[3] = d; v[4] = e; v[5] = f; v[6] = g; v[7] = h;
 }
 
+#define FK_INLINE __attribute__((always_inline)) inline
+
 #ifdef FK_ARM_SHA
+// A state is (a b c d) and (e f g h). One instruction advances each half by four rounds.
+typedef uint32x4_t vec;
+FK_INLINE vec vload(const uint32_t* p) { return vld1q_u32(p); }
+FK_INLINE vec vadd(vec x, vec y) { return vaddq_u32(x, y); }
+FK_INLINE vec vset(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) { const uint32_t w[4] = {w0, w1, w2, w3}; return vld1q_u32(w); }
+FK_INLINE void state_in(const uint32_t* s, vec& a, vec& e) { a = vld1q_u32(s); e = vld1q_u32(s + 4); }
+FK_INLINE void state_out(uint32_t* s, vec a, vec e) { vst1q_u32(s, a); vst1q_u32(s + 4, e); }
+FK_INLINE void rounds4(vec& a, vec& e, vec wk) { const vec t = a; a = vsha256hq_u32(a, e, wk); e = vsha256h2q_u32(e, t, wk); }
+FK_INLINE vec schedule(vec m0, vec m1, vec m2, vec m3) { return vsha256su1q_u32(vsha256su0q_u32(m0, m1), m2, m3); }
+#endif
+
+#ifdef FK_LANES
 // One compression from a block's schedule: only the rounds.
 inline void compress_kw(uint32_t s[8], const uint32_t* kw) {
-    uint32x4_t abcd = vld1q_u32(s), efgh = vld1q_u32(s + 4);
-    const uint32x4_t a0 = abcd, e0 = efgh;
-    for (int i = 0; i < 16; i++) {
-        uint32x4_t wk = vld1q_u32(kw + 4 * i), before = abcd;
-        abcd = vsha256hq_u32(abcd, efgh, wk);
-        efgh = vsha256h2q_u32(efgh, before, wk);
-    }
-    vst1q_u32(s, vaddq_u32(abcd, a0));
-    vst1q_u32(s + 4, vaddq_u32(efgh, e0));
+    vec a, e;
+    state_in(s, a, e);
+    const vec a0 = a, e0 = e;
+    for (int i = 0; i < 16; i++) rounds4(a, e, vload(kw + 4 * i));
+    state_out(s, vadd(a, a0), vadd(e, e0));
 }
 
 // One compression of a block of 16 big-endian words.
 inline void compress(uint32_t s[8], const uint32_t* w) {
-    uint32x4_t abcd = vld1q_u32(s), efgh = vld1q_u32(s + 4);
-    const uint32x4_t a0 = abcd, e0 = efgh;
-    uint32x4_t m[4] = {vld1q_u32(w), vld1q_u32(w + 4), vld1q_u32(w + 8), vld1q_u32(w + 12)};
+    vec a, e;
+    state_in(s, a, e);
+    const vec a0 = a, e0 = e;
+    vec m[4] = {vload(w), vload(w + 4), vload(w + 8), vload(w + 12)};
     for (int i = 0; i < 16; i++) {
-        uint32x4_t wk = vaddq_u32(m[i & 3], vld1q_u32(K256 + 4 * i)), before = abcd;
-        abcd = vsha256hq_u32(abcd, efgh, wk);
-        efgh = vsha256h2q_u32(efgh, before, wk);
-        if (i < 12) m[i & 3] = vsha256su1q_u32(vsha256su0q_u32(m[i & 3], m[(i + 1) & 3]), m[(i + 2) & 3], m[(i + 3) & 3]);
+        rounds4(a, e, vadd(m[i & 3], vload(K256 + 4 * i)));
+        if (i < 12) m[i & 3] = schedule(m[i & 3], m[(i + 1) & 3], m[(i + 2) & 3], m[(i + 3) & 3]);
     }
-    vst1q_u32(s, vaddq_u32(abcd, a0));
-    vst1q_u32(s + 4, vaddq_u32(efgh, e0));
+    state_out(s, vadd(a, a0), vadd(e, e0));
 }
 
 // Four hashes side by side. One hash is a chain in which every step waits for the one before, and a core has room
 // for several such chains at once, so four states advance in about the time of one. The states are named
 // variables so that they stay in registers.
-#define FK_STEP(L)                                                    \
-    {                                                                 \
-        const uint32x4_t wk = vld1q_u32(p##L + 4 * q), t = a##L;      \
-        a##L = vsha256hq_u32(a##L, e##L, wk);                         \
-        e##L = vsha256h2q_u32(e##L, t, wk);                           \
-    }
+#define FK_STEP(L) rounds4(a##L, e##L, vload(p##L + 4 * q));
 
 // n compressions of each of four states: state i takes the schedules at kw[i], kw[i] + 64, ...
 inline void compress_kw_x4(uint32_t (*s)[8], const uint32_t* const kw[4], uint32_t n) {
-    uint32x4_t a0 = vld1q_u32(s[0]), e0 = vld1q_u32(s[0] + 4), a1 = vld1q_u32(s[1]), e1 = vld1q_u32(s[1] + 4);
-    uint32x4_t a2 = vld1q_u32(s[2]), e2 = vld1q_u32(s[2] + 4), a3 = vld1q_u32(s[3]), e3 = vld1q_u32(s[3] + 4);
+    vec a0, e0, a1, e1, a2, e2, a3, e3;
+    state_in(s[0], a0, e0); state_in(s[1], a1, e1); state_in(s[2], a2, e2); state_in(s[3], a3, e3);
     const uint32_t *p0 = kw[0], *p1 = kw[1], *p2 = kw[2], *p3 = kw[3];
     for (; n; n--, p0 += 64, p1 += 64, p2 += 64, p3 += 64) {
-        const uint32x4_t A0 = a0, E0 = e0, A1 = a1, E1 = e1, A2 = a2, E2 = e2, A3 = a3, E3 = e3;
+        const vec A0 = a0, E0 = e0, A1 = a1, E1 = e1, A2 = a2, E2 = e2, A3 = a3, E3 = e3;
         for (int q = 0; q < 16; q++) { FK_STEP(0) FK_STEP(1) FK_STEP(2) FK_STEP(3) }
-        a0 = vaddq_u32(a0, A0); e0 = vaddq_u32(e0, E0); a1 = vaddq_u32(a1, A1); e1 = vaddq_u32(e1, E1);
-        a2 = vaddq_u32(a2, A2); e2 = vaddq_u32(e2, E2); a3 = vaddq_u32(a3, A3); e3 = vaddq_u32(e3, E3);
+        a0 = vadd(a0, A0); e0 = vadd(e0, E0); a1 = vadd(a1, A1); e1 = vadd(e1, E1);
+        a2 = vadd(a2, A2); e2 = vadd(e2, E2); a3 = vadd(a3, A3); e3 = vadd(e3, E3);
     }
-    vst1q_u32(s[0], a0); vst1q_u32(s[0] + 4, e0); vst1q_u32(s[1], a1); vst1q_u32(s[1] + 4, e1);
-    vst1q_u32(s[2], a2); vst1q_u32(s[2] + 4, e2); vst1q_u32(s[3], a3); vst1q_u32(s[3] + 4, e3);
+    state_out(s[0], a0, e0); state_out(s[1], a1, e1); state_out(s[2], a2, e2); state_out(s[3], a3, e3);
 }
 
 #define FK_QUAD(L, w0, w1, w2, w3)                                                    \
     {                                                                                 \
-        if (go) {                                                                     \
-            const uint32x4_t wk = vaddq_u32(m##L[w0], kq), t = a##L;                  \
-            a##L = vsha256hq_u32(a##L, e##L, wk);                                     \
-            e##L = vsha256h2q_u32(e##L, t, wk);                                       \
-        }                                                                             \
-        if (more) m##L[w0] = vsha256su1q_u32(vsha256su0q_u32(m##L[w0], m##L[w1]), m##L[w2], m##L[w3]); \
+        if (go) rounds4(a##L, e##L, vadd(m##L[w0], kq));                              \
+        if (more) m##L[w0] = schedule(m##L[w0], m##L[w1], m##L[w2], m##L[w3]);        \
     }
 #define FK_QUAD4(q, w0, w1, w2, w3)                                                   \
     {                                                                                 \
-        const uint32x4_t kq = vld1q_u32(K256 + 16 * r + 4 * (q));                     \
+        const vec kq = vload(K256 + 16 * r + 4 * (q));                                \
         const bool go = 4 * r + (q) >= skip;                                          \
         FK_QUAD(0, w0, w1, w2, w3) FK_QUAD(1, w0, w1, w2, w3) FK_QUAD(2, w0, w1, w2, w3) FK_QUAD(3, w0, w1, w2, w3) \
+    }
+#define FK_BLOCKS(w)                                                                              \
+    vec m0[4] = {vload(w[0]), vload(w[0] + 4), vload(w[0] + 8), vload(w[0] + 12)};                \
+    vec m1[4] = {vload(w[1]), vload(w[1] + 4), vload(w[1] + 8), vload(w[1] + 12)};                \
+    vec m2[4] = {vload(w[2]), vload(w[2] + 4), vload(w[2] + 8), vload(w[2] + 12)};                \
+    vec m3[4] = {vload(w[3]), vload(w[3] + 4), vload(w[3] + 8), vload(w[3] + 12)};
+#define FK_SIXTEEN_QUADS                                                                          \
+    for (int r = 0; r < 4; r++) {                                                                 \
+        const bool more = r < 3;                                                                  \
+        FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2) \
     }
 
 // One compression of each of four states, state i with the block of 16 big-endian words at w[i].
 inline void compress_x4(uint32_t (*s)[8], const uint32_t* const w[4]) {
-    uint32x4_t m0[4] = {vld1q_u32(w[0]), vld1q_u32(w[0] + 4), vld1q_u32(w[0] + 8), vld1q_u32(w[0] + 12)};
-    uint32x4_t m1[4] = {vld1q_u32(w[1]), vld1q_u32(w[1] + 4), vld1q_u32(w[1] + 8), vld1q_u32(w[1] + 12)};
-    uint32x4_t m2[4] = {vld1q_u32(w[2]), vld1q_u32(w[2] + 4), vld1q_u32(w[2] + 8), vld1q_u32(w[2] + 12)};
-    uint32x4_t m3[4] = {vld1q_u32(w[3]), vld1q_u32(w[3] + 4), vld1q_u32(w[3] + 8), vld1q_u32(w[3] + 12)};
-    uint32x4_t a0 = vld1q_u32(s[0]), e0 = vld1q_u32(s[0] + 4), a1 = vld1q_u32(s[1]), e1 = vld1q_u32(s[1] + 4);
-    uint32x4_t a2 = vld1q_u32(s[2]), e2 = vld1q_u32(s[2] + 4), a3 = vld1q_u32(s[3]), e3 = vld1q_u32(s[3] + 4);
-    const uint32x4_t A0 = a0, E0 = e0, A1 = a1, E1 = e1, A2 = a2, E2 = e2, A3 = a3, E3 = e3;
+    FK_BLOCKS(w)
+    vec a0, e0, a1, e1, a2, e2, a3, e3;
+    state_in(s[0], a0, e0); state_in(s[1], a1, e1); state_in(s[2], a2, e2); state_in(s[3], a3, e3);
+    const vec A0 = a0, E0 = e0, A1 = a1, E1 = e1, A2 = a2, E2 = e2, A3 = a3, E3 = e3;
     const int skip = 0;
-    for (int r = 0; r < 4; r++) {
-        const bool more = r < 3;
-        FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
-    }
-    vst1q_u32(s[0], vaddq_u32(a0, A0)); vst1q_u32(s[0] + 4, vaddq_u32(e0, E0));
-    vst1q_u32(s[1], vaddq_u32(a1, A1)); vst1q_u32(s[1] + 4, vaddq_u32(e1, E1));
-    vst1q_u32(s[2], vaddq_u32(a2, A2)); vst1q_u32(s[2] + 4, vaddq_u32(e2, E2));
-    vst1q_u32(s[3], vaddq_u32(a3, A3)); vst1q_u32(s[3] + 4, vaddq_u32(e3, E3));
+    FK_SIXTEEN_QUADS
+    state_out(s[0], vadd(a0, A0), vadd(e0, E0)); state_out(s[1], vadd(a1, A1), vadd(e1, E1));
+    state_out(s[2], vadd(a2, A2), vadd(e2, E2)); state_out(s[3], vadd(a3, A3), vadd(e3, E3));
 }
 
 // One compression of four blocks from one state, when the blocks agree in their first 4 * skip words: the
@@ -150,37 +156,28 @@ inline void compress_x4(uint32_t (*s)[8], const uint32_t* const w[4]) {
 // those 4 * skip rounds (rounds()). out[i]: the state after block w[i].
 inline void compress_x4_from(const uint32_t state[8], const uint32_t working[8], int skip, const uint32_t* const w[4],
                              uint32_t (*out)[8]) {
-    uint32x4_t m0[4] = {vld1q_u32(w[0]), vld1q_u32(w[0] + 4), vld1q_u32(w[0] + 8), vld1q_u32(w[0] + 12)};
-    uint32x4_t m1[4] = {vld1q_u32(w[1]), vld1q_u32(w[1] + 4), vld1q_u32(w[1] + 8), vld1q_u32(w[1] + 12)};
-    uint32x4_t m2[4] = {vld1q_u32(w[2]), vld1q_u32(w[2] + 4), vld1q_u32(w[2] + 8), vld1q_u32(w[2] + 12)};
-    uint32x4_t m3[4] = {vld1q_u32(w[3]), vld1q_u32(w[3] + 4), vld1q_u32(w[3] + 8), vld1q_u32(w[3] + 12)};
-    const uint32x4_t A = vld1q_u32(state), E = vld1q_u32(state + 4);
-    uint32x4_t a0 = vld1q_u32(working), e0 = vld1q_u32(working + 4), a1 = a0, e1 = e0, a2 = a0, e2 = e0, a3 = a0, e3 = e0;
-    for (int r = 0; r < 4; r++) {
-        const bool more = r < 3;
-        FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
-    }
-    vst1q_u32(out[0], vaddq_u32(a0, A)); vst1q_u32(out[0] + 4, vaddq_u32(e0, E));
-    vst1q_u32(out[1], vaddq_u32(a1, A)); vst1q_u32(out[1] + 4, vaddq_u32(e1, E));
-    vst1q_u32(out[2], vaddq_u32(a2, A)); vst1q_u32(out[2] + 4, vaddq_u32(e2, E));
-    vst1q_u32(out[3], vaddq_u32(a3, A)); vst1q_u32(out[3] + 4, vaddq_u32(e3, E));
+    FK_BLOCKS(w)
+    vec A, E, a0, e0;
+    state_in(state, A, E);
+    state_in(working, a0, e0);
+    vec a1 = a0, e1 = e0, a2 = a0, e2 = e0, a3 = a0, e3 = e0;
+    FK_SIXTEEN_QUADS
+    state_out(out[0], vadd(a0, A), vadd(e0, E)); state_out(out[1], vadd(a1, A), vadd(e1, E));
+    state_out(out[2], vadd(a2, A), vadd(e2, E)); state_out(out[3], vadd(a3, A), vadd(e3, E));
 }
 
 // SHA-256 of each of four digests, given and returned as eight words.
 inline void hash_digests_x4(const uint32_t (*in)[8], uint32_t (*out)[8]) {
-    const uint32x4_t pad = {0x80000000u, 0, 0, 0}, bits = {0, 0, 0, 256}, A = vld1q_u32(IV), E = vld1q_u32(IV + 4);
-    uint32x4_t m0[4] = {vld1q_u32(in[0]), vld1q_u32(in[0] + 4), pad, bits}, m1[4] = {vld1q_u32(in[1]), vld1q_u32(in[1] + 4), pad, bits};
-    uint32x4_t m2[4] = {vld1q_u32(in[2]), vld1q_u32(in[2] + 4), pad, bits}, m3[4] = {vld1q_u32(in[3]), vld1q_u32(in[3] + 4), pad, bits};
-    uint32x4_t a0 = A, e0 = E, a1 = A, e1 = E, a2 = A, e2 = E, a3 = A, e3 = E;
+    const vec pad = vset(0x80000000u, 0, 0, 0), bits = vset(0, 0, 0, 256);
+    vec A, E;
+    state_in(IV, A, E);
+    vec m0[4] = {vload(in[0]), vload(in[0] + 4), pad, bits}, m1[4] = {vload(in[1]), vload(in[1] + 4), pad, bits};
+    vec m2[4] = {vload(in[2]), vload(in[2] + 4), pad, bits}, m3[4] = {vload(in[3]), vload(in[3] + 4), pad, bits};
+    vec a0 = A, e0 = E, a1 = A, e1 = E, a2 = A, e2 = E, a3 = A, e3 = E;
     const int skip = 0;
-    for (int r = 0; r < 4; r++) {
-        const bool more = r < 3;
-        FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
-    }
-    vst1q_u32(out[0], vaddq_u32(a0, A)); vst1q_u32(out[0] + 4, vaddq_u32(e0, E));
-    vst1q_u32(out[1], vaddq_u32(a1, A)); vst1q_u32(out[1] + 4, vaddq_u32(e1, E));
-    vst1q_u32(out[2], vaddq_u32(a2, A)); vst1q_u32(out[2] + 4, vaddq_u32(e2, E));
-    vst1q_u32(out[3], vaddq_u32(a3, A)); vst1q_u32(out[3] + 4, vaddq_u32(e3, E));
+    FK_SIXTEEN_QUADS
+    state_out(out[0], vadd(a0, A), vadd(e0, E)); state_out(out[1], vadd(a1, A), vadd(e1, E));
+    state_out(out[2], vadd(a2, A), vadd(e2, E)); state_out(out[3], vadd(a3, A), vadd(e3, E));
 }
 #else
 inline void compress_kw(uint32_t s[8], const uint32_t* kw) {
