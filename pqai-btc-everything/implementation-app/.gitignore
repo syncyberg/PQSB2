@@ -23,6 +23,8 @@ solver/search_metal
 solver/search.metallib
 solver/search.air
 solver/search_metal_src.inc
+solver/lib*.so
+solver/lib*.dylib
 verifier/target/
 __pycache__/
 # the explorer's index, written by python3 -m qsb2 scan
