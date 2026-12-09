@@ -649,15 +649,15 @@ __device__ void subset_end(const SubJob *j, const uint32_t at_q[8], uint64_t ran
     }
 }
 
-/* Modes 6 and 8: z1 for the subset of rank `rank`, and the predicate. From the hash state before the first deleted push,
- * the blocks up to q are gathered from base, skipping the P deleted pushes; the rest are the shared words of post. */
+/* The hash state at q for the subset of rank `rank`: from the state before the first deleted push, the blocks up to q
+ * are gathered from base, skipping the P deleted pushes. */
 template <int P>
-__device__ void subset_candidate(const SubJob *j, uint64_t rank, uint32_t *hit_cnt, uint64_t *hits) {
+__device__ __forceinline__ void subset_at_q(const SubJob *j, uint64_t rank, uint32_t st[8]) {
     int c[P];
     subset_unrank<P>(j, rank, c);
     uint32_t p[P];
     for (int i = 0; i < P; i++) p[i] = j->pos[c[i]];
-    uint32_t st[8], w[16];
+    uint32_t w[16];
     for (int i = 0; i < 8; i++) st[i] = j->mid[c[0]][i];
     uint32_t m = j->mid_at[c[0]], bo = m - j->cofs;
     int k = 0;
@@ -685,6 +685,13 @@ __device__ void subset_candidate(const SubJob *j, uint64_t rank, uint32_t *hit_c
         sha256_compress(st, w);
         m += 64;
     }
+}
+
+/* Modes 6 and 8: z1 for the subset of rank `rank`, and the predicate: the state at q, then the shared words of post. */
+template <int P>
+__device__ void subset_candidate(const SubJob *j, uint64_t rank, uint32_t *hit_cnt, uint64_t *hits) {
+    uint32_t st[8];
+    subset_at_q<P>(j, rank, st);
     subset_end(j, st, rank, hit_cnt, hits);
 }
 
