@@ -1370,7 +1370,7 @@ static void launch_subset(uint32_t picks, const SubJob *d_job, uint64_t base, ui
 
 static int run_subset(const char **paths, int n_jobs, uint64_t from, uint64_t limit, int max_hits, uint32_t batch,
                       uint32_t run) {
-    SubJob *h = (SubJob *)calloc(1, sizeof(SubJob));
+    static SubJob *h = (SubJob *)calloc(1, sizeof(SubJob));
     if (!h) die("out of memory");
     uint64_t start, count;
     int job_i = 0;
@@ -1379,12 +1379,15 @@ static int run_subset(const char **paths, int n_jobs, uint64_t from, uint64_t li
     static WideSub wide;
     if (wide_lanes > 0 && wide_sub_takes(h)) wide_sub_build(&wide, h);
 #endif
-    SubJob *d_job;
-    uint32_t *d_hit_cnt;
-    uint64_t *d_hits;
-    check(cudaMalloc((void **)&d_job, sizeof(SubJob)), "allocate");
-    check(cudaMalloc((void **)&d_hit_cnt, 4), "allocate");
-    check(cudaMalloc((void **)&d_hits, MAX_HITS * 16), "allocate");
+    /* Bounded process-lifetime buffers: subsequent worker requests reuse this allocation. */
+    static SubJob *d_job;
+    static uint32_t *d_hit_cnt;
+    static uint64_t *d_hits;
+    if (!d_job) {
+        check(cudaMalloc((void **)&d_job, sizeof(SubJob)), "allocate");
+        check(cudaMalloc((void **)&d_hit_cnt, 4), "allocate");
+        check(cudaMalloc((void **)&d_hits, MAX_HITS * 16), "allocate");
+    }
     check(cudaMemcpy(d_job, h, sizeof(SubJob), cudaMemcpyHostToDevice), "copy");
     uint64_t pos = from, searched = 0;
     int hits_out = 0, done = 0;
@@ -1447,11 +1450,10 @@ static int run_subset(const char **paths, int n_jobs, uint64_t from, uint64_t li
         }
     }
     printf("DONE searched=%llu seconds=%.2f hits=%d\n", (unsigned long long)searched, now_s() - t0, hits_out);
-    free(h);
     return 0;
 }
 
-int main(int argc, char **argv) {
+static int run_search(int argc, char **argv) {
     const char *job_paths[MAX_JOB_FILES];
     int n_jobs = 0, job_i = 0;
     uint64_t from = 0, limit = 0;
@@ -1501,12 +1503,15 @@ int main(int argc, char **argv) {
     if (wide_lanes > 0 && wide_nonce_takes(h)) wide_nonce_build(&wide_nonce, h);
 #endif
 
-    DevJob *d_job;
-    uint32_t *d_hit_cnt;
-    uint64_t *d_hits;
-    check(cudaMalloc((void **)&d_job, sizeof(DevJob)), "allocate");
-    check(cudaMalloc((void **)&d_hit_cnt, 4), "allocate");
-    check(cudaMalloc((void **)&d_hits, MAX_HITS * 16), "allocate");
+    /* Bounded process-lifetime buffers: subsequent worker requests reuse this allocation. */
+    static DevJob *d_job;
+    static uint32_t *d_hit_cnt;
+    static uint64_t *d_hits;
+    if (!d_job) {
+        check(cudaMalloc((void **)&d_job, sizeof(DevJob)), "allocate");
+        check(cudaMalloc((void **)&d_hit_cnt, 4), "allocate");
+        check(cudaMalloc((void **)&d_hits, MAX_HITS * 16), "allocate");
+    }
     check(cudaMemcpy(d_job, h, sizeof(DevJob), cudaMemcpyHostToDevice), "copy");
     /* No stack limit is set: no kernel recurses, and the largest frame (mode 4's, 672 bytes on sm_120) is under the
      * default of 1 KB. A limit of 16 KB cost about 0.05 s a start on an RTX 5090 for the memory it reserves. */
@@ -1580,3 +1585,5 @@ int main(int argc, char **argv) {
     printf("DONE searched=%llu seconds=%.2f hits=%d\n", (unsigned long long)searched, now_s() - start, hits_out);
     return 0;
 }
+
+#include "worker.h"

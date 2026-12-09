@@ -210,6 +210,25 @@ def _stop_as_exit():
         for sig, before in held.items(): signal.signal(sig, before)
 
 
+_worker = ContextVar('legacy_solver_worker', default=None)
+
+
+@contextmanager
+def persistent_solver(solver, timeout=120):
+    """One serial CPU/CUDA worker for a Legacy search; always reap it on exit."""
+    from .worker import Worker
+    if _worker.get() is not None:
+        raise RuntimeError('Nested persistent solver sessions are not supported')
+    if build_name(solver) == 'search_metal':
+        raise ValueError('The persistent solver supports CPU/CUDA builds only')
+    with _stop_as_exit(), Worker(solver, timeout) as worker:
+        token = _worker.set(worker)
+        try:
+            yield worker
+        finally:
+            _worker.reset(token)
+
+
 _cpu_threads = ContextVar('solver_cpu_threads', default=None)     # set by hybrid.py only (--cpu-threads); None: every core
 
 
@@ -234,6 +253,11 @@ def _run_jobs(solver, jobs, args, cpu_batch):
                 names.append(f.name)
                 f.write(b)
         cmd = _command(solver, names, args, cpu_batch)
+        worker = _worker.get()
+        if worker is not None:
+            if os.path.realpath(solver) != worker.solver:
+                raise ValueError('A session cannot switch solver executables')
+            return worker.run(cmd[1:])
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0: raise RuntimeError(f'solver failed ({p.returncode}): {p.stderr.strip()}')
         return [line.split() for line in p.stdout.splitlines()]

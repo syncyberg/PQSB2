@@ -21,6 +21,7 @@ from . import legacy, predicate as pr
 from .legacy import N, PUSH, SEQ_END, _digest_at, _done, _sha, _words
 from .script import push, strip_separators
 from .solver import MAGIC, _compress, _limbs, _run, build_name, cpu_has_sha, default_solver, is_cpu, launch_tries
+from .solver import persistent_solver
 from .tx import varint
 
 MODE_NONCE, MODE_SUBSET = 7, 8
@@ -273,15 +274,24 @@ def nonce_batch(lock):
     return max(1, min(256, math.ceil(1 / math.prod(th)), int(2e10 * lock.chances()[0])))
 
 
-def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, batch=None):
+def search(lock, outpoint, outputs, solver=None, log=print, locktime=500_000_000, batch=None,
+           persistent=False, worker_timeout=120):
     """The search of legacy_four.search on the solver: nonces for component 0, then a subset for each of components 1,
     2 and 3 in turn, each among the entries the earlier ones left; when a component runs out of subsets at a nonce,
     the next nonce. Component 0 finds `batch` nonces in one run (nonce_batch), and component 1 runs over them in one
     run, in order, up to its first hit: the solver starts far fewer times where most nonces run out of subsets.
     Every report is checked in Python. The tries counted run up to each hit. Returns (sequence, locktime, sol,
-    figures), sol as Lock.script_sig takes it."""
+    figures), sol as Lock.script_sig takes it. With persistent=True, one CPU/CUDA worker
+    lasts for this search, including its initialization and teardown in figures["seconds"]."""
     solver = solver or default_legacy_solver()
     if not solver: raise SystemExit('no solver to search with: run solver/build.sh, or search in Python (legacy_four.search)')
+    if persistent:
+        started = time.monotonic()
+        with persistent_solver(solver, worker_timeout) as worker:
+            sq, lt, sol, fig = search(lock, outpoint, outputs, solver, log, locktime, batch)
+        fig.update(seconds=time.monotonic() - started, process_starts=1,
+                   worker_requests=worker.requests, worker_request_seconds=worker.request_seconds)
+        return sq, lt, sol, fig
     batch = batch or nonce_batch(lock)
     pre = legacy._Pre(outpoint, outputs)
     fig = dict(nonce_tries=0, subset_tries=[0, 0, 0], nonces=0, seconds=0.0, solver_seconds=[0.0, 0.0, 0.0, 0.0],

@@ -541,8 +541,10 @@ def legacy_search_how(lock, how=None):
     return how or legacy_four_solver.default_legacy_solver()
 
 
-def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None):
+def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None, persistent=False):
     path = None if pair else legacy_search_how(lock, how)
+    if persistent and (pair or not path):
+        raise ValueError("--persistent-solver requires a single CPU/CUDA solver")
     if pair:
         seq, lt, sol, fig = hybrid.search_legacy(lock, outpoint, outputs, pair['gpu'], pair['cpu'], log=log,
                                                  cpu_share=pair['cpu_share'], cpu_threads=pair['cpu_threads'])
@@ -554,7 +556,7 @@ def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None):
             f'{", ".join(f"{n} {k} time(s)" for n, k in fig["starts"].items())}; scalars {sol["pick"]}')
         log(_not_counted(fig))
     elif path:
-        seq, lt, sol, fig = legacy_four_solver.search(lock, outpoint, outputs, path, log=log)
+        seq, lt, sol, fig = legacy_four_solver.search(lock, outpoint, outputs, path, log=log, persistent=persistent)
         s = fig['solver_seconds']
         log(f'  found by {os.path.basename(path)} in {fig["seconds"]:.1f} s ({s[0]:.1f} s nonce, '
             f'{", ".join(f"{x:.1f}" for x in s[1:])} s subsets, in the solver): {fig["nonce_tries"]:,} nonce tries, '
@@ -598,7 +600,8 @@ def _build_legacy_spend(a, d):
     outputs = [(amt - a.fee, script_of_address(a.to, d['network']))]
     if outputs[0][0] < 546: sys.exit('the fee leaves too little to pay out')
     print(f'funding {fid}:{vout}, {amt:,} sats; paying {outputs[0][0]:,}, fee {a.fee:,}')
-    tx, _ = legacy_build_spend(lock, (fid, vout), outputs, how='python' if a.python else a.solver, pair=pair)
+    tx, _ = legacy_build_spend(lock, (fid, vout), outputs, how='python' if a.python else a.solver, pair=pair,
+                               persistent=getattr(a, 'persistent_solver', False))
     raw = tx.serialize().hex()
     good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
     c = check.consensus(raw, fund_hex, vout)
@@ -631,7 +634,8 @@ def cmd_legacy_demo(a):
         path = legacy_search_how(lock, how)
         if pair: print(f'search: hybrid, {_pair_names(pair)}')
         else: print(f'search: {os.path.basename(path) if path else "Python on every core"}')
-        tx, subs = legacy_build_spend(lock, (fid, vout), outputs, how=how, pair=pair)
+        tx, subs = legacy_build_spend(lock, (fid, vout), outputs, how=how, pair=pair,
+                                     persistent=getattr(a, 'persistent_solver', False))
         raw = tx.serialize().hex()
         good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
         print(f'spend: {len(raw) // 2:,} bytes, {len(_scriptsig_stack(tx))} items; model: {why}, peak stack {peak}; '
@@ -824,6 +828,7 @@ def main(argv=None):
                                       'output is the one spent. For a tool that asked about it before the spend')
     s.add_argument('--solver', help='the solver to search with; by default the one built in solver/')
     s.add_argument('--python', action='store_true', help='search in Python on every core')
+    s.add_argument('--persistent-solver', action='store_true', help='keep one CPU/CUDA solver process for this search')
     _hybrid_flags(s, share=True)
     s = l.add_parser('rate'); s.add_argument('--solver', help='the solver\'s rates (legacy_four_solver.rates) instead of Python\'s')
     s.add_argument('--quick', action='store_true', help='fewer tries: a first look in seconds rather than minutes')
@@ -833,6 +838,7 @@ def main(argv=None):
     s.add_argument('--level', default='124')
     s.add_argument('--solver', help='the solver to search with; by default the one built in solver/')
     s.add_argument('--python', action='store_true', help='search in Python on every core, not with the solver')
+    s.add_argument('--persistent-solver', action='store_true', help='keep one CPU/CUDA solver process for this search')
     _hybrid_flags(s, share=True)
     s = sub.add_parser('scan', help='the explorer\'s scanner (docs/explorer.md)'); scan.add_arguments(s)
     a = p.parse_args(argv)
