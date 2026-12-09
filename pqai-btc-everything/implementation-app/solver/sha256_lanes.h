@@ -1,12 +1,13 @@
 // SHA-256 compressions for the search kernels: one at a time, and four independent ones side by side.
 //
-// With the SHA-256 instructions of 64-bit ARM a compression is a chain of sixteen steps, each waiting for the one
-// before; a core runs several such chains at once, so the functions named _x4 advance four states together.
-// Elsewhere the same functions are plain C++.
+// With the SHA-256 instructions of 64-bit ARM, or of x86-64 (SHA-NI), a compression is a chain of sixteen steps,
+// each waiting for the one before; a core runs several such chains at once, so the functions named _x4 advance
+// four states together. Elsewhere the same functions are plain C++.
 //
-// The functions are written on a few operations that an instruction set has to give: a vector of four words, a
-// state as two such vectors, four rounds on a state from four schedule words with their constants added, and the
-// next four schedule words from the last sixteen.
+// The two instruction sets differ in how they hold a state and in what one instruction does, and in nothing the
+// functions here need to know: each gives a vector of four words, a state as two such vectors, four rounds on a
+// state from four schedule words with their constants added, and the next four schedule words from the last
+// sixteen. The functions are written once on those.
 #ifndef PQSB_SHA256_LANES_H
 #define PQSB_SHA256_LANES_H
 
@@ -14,10 +15,19 @@
 #include <cstring>
 
 // PQSB_PLAIN_SHA leaves the instructions out where they exist, so that the plain C++ can be tested there.
+// PQSB_SHA_NI_EMULATED, on x86-64: the code for SHA-NI with its three instructions in plain C++
+// (sha_ni_emulated.h), so that it can be tested on a CPU without them.
 #if defined(PQSB_PLAIN_SHA)
 #elif defined(__aarch64__) && (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))
 #include <arm_neon.h>
 #define FK_ARM_SHA 1
+#define FK_LANES 1
+#elif defined(__x86_64__) && ((defined(__SHA__) && defined(__SSE4_1__)) || defined(PQSB_SHA_NI_EMULATED))
+#include <immintrin.h>
+#ifdef PQSB_SHA_NI_EMULATED
+#include "sha_ni_emulated.h"
+#endif
+#define FK_X86_SHA 1
 #define FK_LANES 1
 #endif
 
@@ -73,6 +83,43 @@ FK_INLINE void state_in(const uint32_t* s, vec& a, vec& e) { a = vld1q_u32(s); e
 FK_INLINE void state_out(uint32_t* s, vec a, vec e) { vst1q_u32(s, a); vst1q_u32(s + 4, e); }
 FK_INLINE void rounds4(vec& a, vec& e, vec wk) { const vec t = a; a = vsha256hq_u32(a, e, wk); e = vsha256h2q_u32(e, t, wk); }
 FK_INLINE vec schedule(vec m0, vec m1, vec m2, vec m3) { return vsha256su1q_u32(vsha256su0q_u32(m0, m1), m2, m3); }
+#endif
+
+#ifdef FK_X86_SHA
+// A state is (f e b a) and (h g d c), the first word in the lowest lane: the order SHA256RNDS2 takes. One
+// instruction is two rounds: it takes the half with c d g h, the half with a b e f and two schedule words, and
+// gives the new a b e f; the old a b e f is the new c d g h. So four rounds are two of them, the halves changing
+// places twice.
+typedef __m128i vec;
+#ifdef PQSB_SHA_NI_EMULATED
+#define FK_RNDS2 emulated_sha256rnds2
+#define FK_MSG1 emulated_sha256msg1
+#define FK_MSG2 emulated_sha256msg2
+#else
+#define FK_RNDS2 _mm_sha256rnds2_epu32
+#define FK_MSG1 _mm_sha256msg1_epu32
+#define FK_MSG2 _mm_sha256msg2_epu32
+#endif
+FK_INLINE vec vload(const uint32_t* p) { return _mm_loadu_si128((const __m128i*)p); }
+FK_INLINE vec vadd(vec x, vec y) { return _mm_add_epi32(x, y); }
+FK_INLINE vec vset(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) { return _mm_set_epi32((int)w3, (int)w2, (int)w1, (int)w0); }
+FK_INLINE void state_in(const uint32_t* s, vec& a, vec& e) {
+    const vec abcd = _mm_shuffle_epi32(vload(s), 0xB1), efgh = _mm_shuffle_epi32(vload(s + 4), 0x1B);    // b a d c, h g f e
+    a = _mm_alignr_epi8(abcd, efgh, 8);                     // f e b a
+    e = _mm_blend_epi16(efgh, abcd, 0xF0);                  // h g d c
+}
+FK_INLINE void state_out(uint32_t* s, vec a, vec e) {
+    const vec abef = _mm_shuffle_epi32(a, 0x1B), cdgh = _mm_shuffle_epi32(e, 0xB1);                      // a b e f, g h c d
+    _mm_storeu_si128((__m128i*)s, _mm_blend_epi16(abef, cdgh, 0xF0));                                    // a b c d
+    _mm_storeu_si128((__m128i*)(s + 4), _mm_alignr_epi8(cdgh, abef, 8));                                 // e f g h
+}
+FK_INLINE void rounds4(vec& a, vec& e, vec wk) {
+    e = FK_RNDS2(e, a, wk);
+    a = FK_RNDS2(a, e, _mm_shuffle_epi32(wk, 0x0E));
+}
+FK_INLINE vec schedule(vec m0, vec m1, vec m2, vec m3) {
+    return FK_MSG2(_mm_add_epi32(FK_MSG1(m0, m1), _mm_alignr_epi8(m3, m2, 4)), m3);
+}
 #endif
 
 #ifdef FK_LANES
