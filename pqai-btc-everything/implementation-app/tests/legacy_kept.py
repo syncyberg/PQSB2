@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the subset search on kept hash states (solver/kept.h, mode 9; qsb2/legacy_kept.py):
+"""Tests of the subset search on kept hash states (solver/kept.h, mode 9; qsb2/legacy_kept.py, --kept):
 python3 tests/legacy_kept.py [--solver PATH]. No node, no GPU; needs a CPU build of the solver (solver/build.sh).
 
 The kernel is the CUDA source's: the CPU build runs the same kernel function on threads (host_shim.h), which checks
@@ -15,6 +15,7 @@ machine with a GPU.
    holds; a process started for one job keeps nothing past it.
 4. The search returns what legacy_four_solver.search returns (tests/legacy_search.py), on one process; the same from
    states prepared before the outputs are known; its spends are accepted.
+5. The command line's builder: --kept, and what it is refused with.
 """
 import argparse
 import itertools
@@ -25,7 +26,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_fixtures as fixtures  # noqa: E402
 import legacy_search  # noqa: E402
-from qsb2 import legacy, legacy_four, legacy_four_solver as on_solver, legacy_kept, solver  # noqa: E402
+from qsb2 import cli, legacy, legacy_four, legacy_four_solver as on_solver, legacy_kept, solver  # noqa: E402
 
 SOLVER = fixtures.cpu_solver()
 SEQUENCES = (7, 123_456, 4_000_000_000)
@@ -220,6 +221,20 @@ class KeptSearch(unittest.TestCase):
                 found = legacy_kept.search(lock, *fixtures.spend_of(lock, seed), SOLVER, log=None, piece=64)
                 asked |= fixtures.check_spend(self, lock, seed, found)
         if not asked: print('\n  (verifier/ is not built: the consensus library was not asked)', file=sys.stderr)
+
+    def test_the_command_lines_builder(self):
+        want, lines = legacy_search.expected(), []
+        name, lock, outpoint, outputs = fixtures.cases()[0]
+        tx, sol = cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=SOLVER, kept=True)
+        self.assertEqual((tx.inputs[0].sequence, tx.locktime, sol['pick'], sol['subs']),
+                         (want[name]['sequence'], want[name]['locktime'], want[name]['pick'], want[name]['subs']))
+        self.assertIn('on kept hash states', lines[-1])
+        self.assertEqual(tx.search_figures['process_starts'], 1)
+        for more in (dict(persistent=True), dict(pair={'gpu': SOLVER})):
+            with self.subTest(more=sorted(more)), self.assertRaises(SystemExit):
+                cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how=SOLVER, kept=True, **more)
+        with self.assertRaises(SystemExit):
+            cli.legacy_build_spend(lock, outpoint, outputs, log=lines.append, how='python', kept=True)
 
 
 if __name__ == '__main__':
