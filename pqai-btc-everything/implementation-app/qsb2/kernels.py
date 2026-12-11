@@ -23,11 +23,11 @@ def built(name):
 
 def library(name, abi=None):
     """The kernel `name` (solver/<name>.cpp), loaded."""
-    if not built(name): raise SystemExit(f'{path(name)} is not built: run solver/build.sh')
+    if not built(name): raise SystemExit(f'{path(name)} is not built: run solver/build.sh --cpu-only')
     try:
         lib = ctypes.CDLL(path(name))
     except OSError as error:
-        raise SystemExit(f'cannot load {path(name)}: {error}; run solver/build.sh') from error
+        raise SystemExit(f'cannot load {path(name)}: {error}; run solver/build.sh --cpu-only') from error
     if abi:
         symbol, expected = abi
         version = getattr(lib, symbol, None)
@@ -35,7 +35,7 @@ def library(name, abi=None):
             version.restype = ctypes.c_uint32
             version.argtypes = []
         if version is None or version() != expected:
-            raise SystemExit(f'{path(name)} has an incompatible ABI: run solver/build.sh')
+            raise SystemExit(f'{path(name)} has an incompatible ABI: run solver/build.sh --cpu-only')
     return lib
 
 

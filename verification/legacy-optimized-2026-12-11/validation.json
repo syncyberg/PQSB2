@@ -1,0 +1,86 @@
+{
+  "implementation_commit": "7019a5ea6e403f8ea35416f43f6ae03b22bbde5e",
+  "date": "2026-12-11",
+  "timezone": "Asia/Singapore",
+  "build_commands": [
+    "solver/build.sh --cpu-only",
+    "cargo build --release --locked --offline",
+    "c++ -std=gnu++17 -Wall -Wextra -fsyntax-only solver/nonce_kernel.cpp solver/fused_kernel.cpp"
+  ],
+  "tests": [
+    {
+      "name": "native",
+      "command": "python3 -m unittest discover -s tests -p 'legacy_*.py' -v",
+      "passed": 23,
+      "exit_code": 0,
+      "log_sha256": "a178221a670fddf72995d4747198b6ba62e016acfb0a74665c01935e0daccd02"
+    },
+    {
+      "name": "portable",
+      "command": "QSB_PLAIN_SHA=1 python3 -m unittest discover -s tests -p 'legacy_*.py' -v",
+      "passed": 23,
+      "exit_code": 0,
+      "log_sha256": "7cc8ed5583c5b6653f4611171fe439c267eb100730c57a469b17fa705b5d5db4"
+    },
+    {
+      "name": "general",
+      "command": "python3 tests/run.py",
+      "passed": 286,
+      "exit_code": 0,
+      "log_sha256": "7459025a1546cce27c8c148c74862b183c131f4ae1894ece550e1f21af8f9194"
+    },
+    {
+      "name": "wallet",
+      "command": "python3.12 tests/wallet_hardening.py",
+      "passed": 61,
+      "exit_code": 0,
+      "log_sha256": "b58cc7841cc5a4cbfd2f263c46caee50632bd13d0cd7e820004b1c7c781183a0"
+    },
+    {
+      "name": "single-use",
+      "command": "python3 tests/once.py",
+      "passed": 46,
+      "exit_code": 0,
+      "log_sha256": "32d1cd2f74975bcfab003b7df80b1156d5613d0688143a60380096be7ab1cfed"
+    },
+    {
+      "name": "python312",
+      "command": "python3.12 tests/legacy_optimized.py OptimizedSearch -v",
+      "passed": 8,
+      "exit_code": 0,
+      "log_sha256": "27abbc2e0634da290ab78d18c7ab961914cac7af7b086e853b914d3444d17b95"
+    },
+    {
+      "name": "benchmark-cli",
+      "command": "python3 tests/legacy_bench.py --level 92 --spends 1 --output /tmp/benchmark-smoke.json",
+      "passed": 1,
+      "exit_code": 0,
+      "log_sha256": "c2d60e240862af703f48b4a35231bb32c426a122c0d7c0a3b6dc4d6c6b42ad86"
+    }
+  ],
+  "native_binaries": {
+    "libnonce_kernel.dylib": {
+      "abi": 2,
+      "arm_sha_instructions": 577,
+      "sha256": "36417ce56161e8609b2727301377dfb465aed9b6baf98dedf8a3328a78d56367"
+    },
+    "libnonce_kernel_plain.dylib": {
+      "abi": 2,
+      "arm_sha_instructions": 0,
+      "sha256": "904cab9f4c92cddfb906f42da7f288019217240a5890b4ebe7fe0645ff76aeb2"
+    },
+    "libfused_kernel.dylib": {
+      "abi": 2,
+      "arm_sha_instructions": 517,
+      "sha256": "76e01c2ef8effef804ff1fd483f6f127ff305ddaab80e81da24b524abd5dd39d"
+    },
+    "libfused_kernel_plain.dylib": {
+      "abi": 2,
+      "arm_sha_instructions": 0,
+      "sha256": "bb11e5e701339e76d248f97baa2efaa4d3c8fc1cdf3be9150f5d058b35248a70"
+    }
+  },
+  "corrected_inherited_test": "Normalize the interrupted-publication mock path, matching the signer realpath behavior on macOS /var symlinks.",
+  "test_scope": "No live funding, broadcast, cloud allocation or new GPU measurements. Benchmark CLI smoke timing is excluded: it ran concurrently with functional tests.",
+  "implementation_change": "Six core runtime files shrink from 1270 to 1153 lines, net 117 lines removed, while adding ABI checks and resource ownership guards."
+}

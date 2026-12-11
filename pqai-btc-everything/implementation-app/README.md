@@ -53,6 +53,14 @@ candidate before this cleanup. They do not establish a best implementation on ev
 End-to-end performance at 132/140 and the portable backend is not established by that holdout. This branch does not
 add x86 SHA-NI to the new kernels; an existing x86 reference solver remains available explicitly.
 
+The cleanup was checked on M4 Pro using eight existing holdout inputs, with three implementations interleaved
+in fresh processes: the optimized branch averaged **6.617 s**, the frozen minimal candidate **6.555 s**, and pinned
+U-O3 **13.238 s**. That is **2.001x** over the reference on this subset and **0.94%** more time than the candidate.
+All 24 complete signatures passed Core and mutation checks; the eight triples had identical transaction bytes.
+Mean optimized parent peak RSS was **18.13 MiB**. This is a regression check on reused inputs, not a new independent
+holdout or a replacement for the 24-input estimate above. See the [raw results](../../verification/legacy-optimized-2026-12-11/performance.json)
+and [validation record](../../verification/legacy-optimized-2026-12-11/validation.json).
+
 For repeatable complete-signing measurements on this checkout:
 
 ```sh

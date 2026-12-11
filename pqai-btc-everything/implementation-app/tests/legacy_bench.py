@@ -78,7 +78,8 @@ def main():
     if args.output and args.output.exists(): parser.error('the output already exists')
     check.require_verifier()
     files = [Path(args.solver), Path(kernels.path('nonce_kernel')), Path(kernels.path('fused_kernel'))]
-    record = dict(level=args.level, seed=args.seed, machine=platform.platform(), python=sys.version,
+    record = dict(level=args.level, seed=args.seed, requested_spends=args.spends, status='running',
+                  machine=platform.platform(), python=sys.version,
                   cores=os.cpu_count(), started=time.strftime('%Y-%m-%dT%H:%M:%S%z'),
                   binaries={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}, rows=[])
     for i in range(args.spends):
@@ -98,7 +99,12 @@ def main():
                 json.dump(record, stream, indent=2)
                 stream.write('\n')
     totals = {arm: sum(pair[arm]['seconds'] for pair in record['rows']) for arm in ('solver', 'optimized')}
-    print(f"complete-signing speedup: {totals['solver'] / totals['optimized']:.3f}x over {args.spends} paired fixtures")
+    record.update(status='complete', speedup=totals['solver'] / totals['optimized'])
+    if args.output:
+        with args.output.open('w') as stream:
+            json.dump(record, stream, indent=2)
+            stream.write('\n')
+    print(f"complete-signing speedup: {record['speedup']:.3f}x over {args.spends} paired fixtures")
 
 
 if __name__ == '__main__':

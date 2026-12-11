@@ -1,0 +1,625 @@
+{
+  "schema": 1,
+  "started": "2026-12-11T10:04:42.500825+08:00",
+  "purpose": "Cleanup regression check on eight existing holdout inputs, not a new independent holdout",
+  "product_commit": "7019a5ea6e403f8ea35416f43f6ae03b22bbde5e",
+  "experimental_commit": "b2ff2cfaa9ca7978e1f6dfa1cacc006554ef5173",
+  "reference_source_commit": "3580b122962cca4089b92ae11cbd0ab1791682c5",
+  "hardware": "Apple M4 Pro",
+  "machine": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.9.6 (default, Oct 19 2026, 19:18:13) \n[Clang 21.0.0 (clang-2100.4.1.1)]",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)\nTarget: arm64-apple-darwin27.2.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "cores": 14,
+  "threads": 14,
+  "level": 124,
+  "power_before": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=24445027)\t100%; charged; 0:00 remaining present: true",
+  "thermal_before": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "binaries": {
+    "/Users/sunjc/.codex/worktrees/legacy-optimized/pqsb-improve/pqai-btc-everything/implementation-app/solver/libnonce_kernel.dylib": "36417ce56161e8609b2727301377dfb465aed9b6baf98dedf8a3328a78d56367",
+    "/Users/sunjc/.codex/worktrees/legacy-optimized/pqsb-improve/pqai-btc-everything/implementation-app/solver/libfused_kernel.dylib": "76e01c2ef8effef804ff1fd483f6f127ff305ddaab80e81da24b524abd5dd39d",
+    "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/no_rounds_filter/libnonce_kernel.dylib": "6d1f35afb3c8e7f6b330e0714401a029a615f592158bfe3029ec8962a3bf25a2",
+    "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/no_rounds_filter/libfused_kernel.dylib": "acd8dee93535a443c2b6646b4361d0dd055ebff2d7b70127458f13860728ae9c",
+    "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu": "897432010135eb9b2aa2cf85d00908ed212d9596f3a95fb1513cd0d6d1cea16e"
+  },
+  "protocol": "Three arms interleaved in rotating order, fresh processes, complete signing including teardown and serialization; independent Core and mutation checks outside timing",
+  "acceptance": "Identical transaction hashes and mean optimized time at most 1.10 times frozen minimal time",
+  "rows": [
+    {
+      "seed": 2026126900,
+      "order": [
+        "minimal",
+        "optimized",
+        "U-O3"
+      ],
+      "measurements": {
+        "minimal": {
+          "seconds": 8.270483458,
+          "input_sha256": "2e763a61aa0c0e159062da3170eda6f78d804c35b3fac8cd2aa7d5b1113d21e2",
+          "tx_sha256": "c144651e36b4a0093922b41157d120a7622ba3a38f144087f27d4e4135afd393",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19775488,
+          "child_peak_rss_bytes": 3866624,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 2.239717746,
+            "nonce_tries": 218038272,
+            "nonces": 2,
+            "runs": 0,
+            "seconds": 8.231618642807007,
+            "subset_hashes": 122937369
+          }
+        },
+        "optimized": {
+          "input_sha256": "2e763a61aa0c0e159062da3170eda6f78d804c35b3fac8cd2aa7d5b1113d21e2",
+          "seconds": 8.676780625,
+          "tx_sha256": "c144651e36b4a0093922b41157d120a7622ba3a38f144087f27d4e4135afd393",
+          "process_peak_rss_bytes": 18923520,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 218038272,
+            "nonce_seconds": 2.4543053710000016,
+            "nonces": 2,
+            "subset_hashes": 122937369,
+            "seconds": 8.646710250000002
+          }
+        },
+        "U-O3": {
+          "input_sha256": "2e763a61aa0c0e159062da3170eda6f78d804c35b3fac8cd2aa7d5b1113d21e2",
+          "seconds": 15.416257499999999,
+          "tx_sha256": "c144651e36b4a0093922b41157d120a7622ba3a38f144087f27d4e4135afd393",
+          "process_peak_rss_bytes": 18808832,
+          "child_peak_rss_bytes": 5619712,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 223623853,
+            "subset_tries": [
+              76947922,
+              60641912,
+              93427195
+            ],
+            "nonces": 2,
+            "seconds": 15.384986162185669,
+            "solver_seconds": [
+              2.38,
+              4.15,
+              3.62,
+              5.15
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 7
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126901,
+      "order": [
+        "optimized",
+        "U-O3",
+        "minimal"
+      ],
+      "measurements": {
+        "optimized": {
+          "input_sha256": "3346f2a9d0d278fa0465643935da5ff205cb8ebf17ea46064e8396a40fa14c9f",
+          "seconds": 4.725882584,
+          "tx_sha256": "c312a859e6824071bf8697d059fbe0b7578baf9fc573c609ab1f8e6efc8bac0d",
+          "process_peak_rss_bytes": 19021824,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 104792064,
+            "nonce_seconds": 1.1366059979999996,
+            "nonces": 1,
+            "subset_hashes": 70909952,
+            "seconds": 4.697801458
+          }
+        },
+        "U-O3": {
+          "input_sha256": "3346f2a9d0d278fa0465643935da5ff205cb8ebf17ea46064e8396a40fa14c9f",
+          "seconds": 13.996780874999999,
+          "tx_sha256": "c312a859e6824071bf8697d059fbe0b7578baf9fc573c609ab1f8e6efc8bac0d",
+          "process_peak_rss_bytes": 18497536,
+          "child_peak_rss_bytes": 5586944,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 501645923,
+            "subset_tries": [
+              31727064,
+              48350908,
+              57815382
+            ],
+            "nonces": 1,
+            "seconds": 13.96671199798584,
+            "solver_seconds": [
+              5.96,
+              1.92,
+              2.85,
+              3.18
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 4
+          }
+        },
+        "minimal": {
+          "seconds": 4.639633084,
+          "input_sha256": "3346f2a9d0d278fa0465643935da5ff205cb8ebf17ea46064e8396a40fa14c9f",
+          "tx_sha256": "c312a859e6824071bf8697d059fbe0b7578baf9fc573c609ab1f8e6efc8bac0d",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19628032,
+          "child_peak_rss_bytes": 3866624,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 1.147548041,
+            "nonce_tries": 104792064,
+            "nonces": 1,
+            "runs": 0,
+            "seconds": 4.608431100845337,
+            "subset_hashes": 70909952
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126902,
+      "order": [
+        "U-O3",
+        "minimal",
+        "optimized"
+      ],
+      "measurements": {
+        "U-O3": {
+          "input_sha256": "6ada9a8fe61a064024c7883bc537d3e923b63885c5d26eb6acfb2507b9fa3e27",
+          "seconds": 10.165605625,
+          "tx_sha256": "584a668101e4841e8af47ab7f6b9a42588d6a8ac87247cc0d1f2e1c756d5fd15",
+          "process_peak_rss_bytes": 18628608,
+          "child_peak_rss_bytes": 5603328,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 79936157,
+            "subset_tries": [
+              28021618,
+              93807298,
+              42567981
+            ],
+            "nonces": 2,
+            "seconds": 10.137116193771362,
+            "solver_seconds": [
+              0.9,
+              1.71,
+              5.11,
+              2.35
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 6
+          }
+        },
+        "minimal": {
+          "seconds": 7.04222925,
+          "input_sha256": "6ada9a8fe61a064024c7883bc537d3e923b63885c5d26eb6acfb2507b9fa3e27",
+          "tx_sha256": "584a668101e4841e8af47ab7f6b9a42588d6a8ac87247cc0d1f2e1c756d5fd15",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19742720,
+          "child_peak_rss_bytes": 3883008,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 0.755039294,
+            "nonce_tries": 67043328,
+            "nonces": 2,
+            "runs": 0,
+            "seconds": 7.012483835220337,
+            "subset_hashes": 127000601
+          }
+        },
+        "optimized": {
+          "input_sha256": "6ada9a8fe61a064024c7883bc537d3e923b63885c5d26eb6acfb2507b9fa3e27",
+          "seconds": 7.535970292,
+          "tx_sha256": "584a668101e4841e8af47ab7f6b9a42588d6a8ac87247cc0d1f2e1c756d5fd15",
+          "process_peak_rss_bytes": 19316736,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 67043328,
+            "nonce_seconds": 0.7542449200000002,
+            "nonces": 2,
+            "subset_hashes": 127000601,
+            "seconds": 7.508500459
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126903,
+      "order": [
+        "minimal",
+        "optimized",
+        "U-O3"
+      ],
+      "measurements": {
+        "minimal": {
+          "seconds": 6.14221725,
+          "input_sha256": "c76429cb81caf52cca296fc512474f957c8633fecce0537332a6abdb41bc9e67",
+          "tx_sha256": "24d3c997435255eb6d49ab30b3d4599bd1bc08b45a6c869f36567e4fb5339efa",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19906560,
+          "child_peak_rss_bytes": 3833856,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 0.25979095700000004,
+            "nonce_tries": 25100288,
+            "nonces": 2,
+            "runs": 0,
+            "seconds": 6.111102819442749,
+            "subset_hashes": 118611993
+          }
+        },
+        "optimized": {
+          "input_sha256": "c76429cb81caf52cca296fc512474f957c8633fecce0537332a6abdb41bc9e67",
+          "seconds": 6.4410327910000005,
+          "tx_sha256": "24d3c997435255eb6d49ab30b3d4599bd1bc08b45a6c869f36567e4fb5339efa",
+          "process_peak_rss_bytes": 18923520,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 25100288,
+            "nonce_seconds": 0.28292712500000006,
+            "nonces": 2,
+            "subset_hashes": 118611993,
+            "seconds": 6.412291708
+          }
+        },
+        "U-O3": {
+          "input_sha256": "c76429cb81caf52cca296fc512474f957c8633fecce0537332a6abdb41bc9e67",
+          "seconds": 16.090642583999998,
+          "tx_sha256": "24d3c997435255eb6d49ab30b3d4599bd1bc08b45a6c869f36567e4fb5339efa",
+          "process_peak_rss_bytes": 18563072,
+          "child_peak_rss_bytes": 5603328,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 67438711,
+            "subset_tries": [
+              83335562,
+              84803909,
+              100374863
+            ],
+            "nonces": 2,
+            "seconds": 16.06075096130371,
+            "solver_seconds": [
+              0.76,
+              4.99,
+              4.84,
+              5.4
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 7
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126904,
+      "order": [
+        "optimized",
+        "U-O3",
+        "minimal"
+      ],
+      "measurements": {
+        "optimized": {
+          "input_sha256": "19861b676f07ef959537d5d16d0ae1e1b3f2e03119d47ae38b636ad4c7d099a7",
+          "seconds": 2.97033275,
+          "tx_sha256": "7a6976172c69480fd6028b8ce131ba8a5495d258fe62073ab652846e10cab2df",
+          "process_peak_rss_bytes": 18890752,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 41877504,
+            "nonce_seconds": 0.4383794149999999,
+            "nonces": 1,
+            "subset_hashes": 50200576,
+            "seconds": 2.940518625
+          }
+        },
+        "U-O3": {
+          "input_sha256": "19861b676f07ef959537d5d16d0ae1e1b3f2e03119d47ae38b636ad4c7d099a7",
+          "seconds": 6.919954916,
+          "tx_sha256": "7a6976172c69480fd6028b8ce131ba8a5495d258fe62073ab652846e10cab2df",
+          "process_peak_rss_bytes": 18661376,
+          "child_peak_rss_bytes": 5619712,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 99538543,
+            "subset_tries": [
+              48407978,
+              46087165,
+              9611570
+            ],
+            "nonces": 1,
+            "seconds": 6.889191150665283,
+            "solver_seconds": [
+              1.07,
+              2.66,
+              2.53,
+              0.57
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 4
+          }
+        },
+        "minimal": {
+          "seconds": 2.977653791,
+          "input_sha256": "19861b676f07ef959537d5d16d0ae1e1b3f2e03119d47ae38b636ad4c7d099a7",
+          "tx_sha256": "7a6976172c69480fd6028b8ce131ba8a5495d258fe62073ab652846e10cab2df",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19644416,
+          "child_peak_rss_bytes": 3866624,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 0.43473829199999997,
+            "nonce_tries": 41877504,
+            "nonces": 1,
+            "runs": 0,
+            "seconds": 2.9460411071777344,
+            "subset_hashes": 50200576
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126905,
+      "order": [
+        "U-O3",
+        "minimal",
+        "optimized"
+      ],
+      "measurements": {
+        "U-O3": {
+          "input_sha256": "3d035aebda709b8ff4822e08b769d6e6f8ce34fde827a791512b9169c6dd7c40",
+          "seconds": 26.343794125000002,
+          "tx_sha256": "a641e016c0820ace3bf01dd7f68ac14260cc017fb1fe1919b4f998ce3d31c76a",
+          "process_peak_rss_bytes": 18825216,
+          "child_peak_rss_bytes": 5603328,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 431586460,
+            "subset_tries": [
+              190342047,
+              161048958,
+              12344272
+            ],
+            "nonces": 4,
+            "seconds": 26.311187982559204,
+            "solver_seconds": [
+              5.0600000000000005,
+              11.08,
+              9.29,
+              0.78
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 9
+          }
+        },
+        "minimal": {
+          "seconds": 15.441054167,
+          "input_sha256": "3d035aebda709b8ff4822e08b769d6e6f8ce34fde827a791512b9169c6dd7c40",
+          "tx_sha256": "a641e016c0820ace3bf01dd7f68ac14260cc017fb1fe1919b4f998ce3d31c76a",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19939328,
+          "child_peak_rss_bytes": 3899392,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 2.4144273340000044,
+            "nonce_tries": 213843968,
+            "nonces": 4,
+            "runs": 0,
+            "seconds": 15.407305240631104,
+            "subset_hashes": 260415563
+          }
+        },
+        "optimized": {
+          "input_sha256": "3d035aebda709b8ff4822e08b769d6e6f8ce34fde827a791512b9169c6dd7c40",
+          "seconds": 14.852716666000001,
+          "tx_sha256": "a641e016c0820ace3bf01dd7f68ac14260cc017fb1fe1919b4f998ce3d31c76a",
+          "process_peak_rss_bytes": 18890752,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 213843968,
+            "nonce_seconds": 2.424353250000001,
+            "nonces": 4,
+            "subset_hashes": 260415563,
+            "seconds": 14.821850374999999
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126906,
+      "order": [
+        "minimal",
+        "optimized",
+        "U-O3"
+      ],
+      "measurements": {
+        "minimal": {
+          "seconds": 2.957733542,
+          "input_sha256": "48371e0de5666283f34c984fec7e0ebdf5d4168c5b13b67e9eb509e597cb67b2",
+          "tx_sha256": "7dbb9db223972af60e8a7b76a9feb4b4d0426cb2fa48c88570ccc7e3af620a14",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19726336,
+          "child_peak_rss_bytes": 3866624,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 0.253179375,
+            "nonce_tries": 25100288,
+            "nonces": 1,
+            "runs": 0,
+            "seconds": 2.9244253635406494,
+            "subset_hashes": 50200576
+          }
+        },
+        "optimized": {
+          "input_sha256": "48371e0de5666283f34c984fec7e0ebdf5d4168c5b13b67e9eb509e597cb67b2",
+          "seconds": 3.0504323330000003,
+          "tx_sha256": "7dbb9db223972af60e8a7b76a9feb4b4d0426cb2fa48c88570ccc7e3af620a14",
+          "process_peak_rss_bytes": 19185664,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 25100288,
+            "nonce_seconds": 0.280717832,
+            "nonces": 1,
+            "subset_hashes": 50200576,
+            "seconds": 3.017186375
+          }
+        },
+        "U-O3": {
+          "input_sha256": "48371e0de5666283f34c984fec7e0ebdf5d4168c5b13b67e9eb509e597cb67b2",
+          "seconds": 7.561270208,
+          "tx_sha256": "7dbb9db223972af60e8a7b76a9feb4b4d0426cb2fa48c88570ccc7e3af620a14",
+          "process_peak_rss_bytes": 18644992,
+          "child_peak_rss_bytes": 5603328,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 43443311,
+            "subset_tries": [
+              48215574,
+              41089878,
+              26568798
+            ],
+            "nonces": 1,
+            "seconds": 7.529381990432739,
+            "solver_seconds": [
+              0.47,
+              2.81,
+              2.45,
+              1.74
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 4
+          }
+        }
+      }
+    },
+    {
+      "seed": 2026126907,
+      "order": [
+        "optimized",
+        "U-O3",
+        "minimal"
+      ],
+      "measurements": {
+        "optimized": {
+          "input_sha256": "0e22dcc33550f48f541035b0d82b833e0add0dfdde8538aa0375a1f76ab07d9b",
+          "seconds": 4.681210707999999,
+          "tx_sha256": "e891407476f7c164d79fe1b16b0d1ca17ce374f7c208a46370817a63d5215c53",
+          "process_peak_rss_bytes": 18923520,
+          "child_peak_rss_bytes": 2228224,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 176095232,
+            "nonce_seconds": 2.0455635850000005,
+            "nonces": 1,
+            "subset_hashes": 50200576,
+            "seconds": 4.650698833
+          }
+        },
+        "U-O3": {
+          "input_sha256": "0e22dcc33550f48f541035b0d82b833e0add0dfdde8538aa0375a1f76ab07d9b",
+          "seconds": 9.410752834,
+          "tx_sha256": "e891407476f7c164d79fe1b16b0d1ca17ce374f7c208a46370817a63d5215c53",
+          "process_peak_rss_bytes": 18530304,
+          "child_peak_rss_bytes": 5619712,
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "figures": {
+            "nonce_tries": 383717776,
+            "subset_tries": [
+              50083943,
+              2445523,
+              42052852
+            ],
+            "nonces": 1,
+            "seconds": 9.37827205657959,
+            "solver_seconds": [
+              4.18,
+              2.73,
+              0.14,
+              2.26
+            ],
+            "solver": "/Users/sunjc/.codex/worktrees/pqsb2-arm-trick-ablation/pqsb-improve/artifacts/arm-tricks/lib/U-O3/search_armsha_cpu",
+            "batch": 3,
+            "runs": 4
+          }
+        },
+        "minimal": {
+          "seconds": 4.969413833,
+          "input_sha256": "0e22dcc33550f48f541035b0d82b833e0add0dfdde8538aa0375a1f76ab07d9b",
+          "tx_sha256": "e891407476f7c164d79fe1b16b0d1ca17ce374f7c208a46370817a63d5215c53",
+          "core_accepted": true,
+          "mutation_rejected": true,
+          "process_peak_rss_bytes": 19775488,
+          "child_peak_rss_bytes": 3850240,
+          "figures": {
+            "cached": 0,
+            "nonce_seconds": 2.2677062510000003,
+            "nonce_tries": 176095232,
+            "nonces": 1,
+            "runs": 0,
+            "seconds": 4.934978008270264,
+            "subset_hashes": 50200576
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "mean_seconds": {
+      "minimal": 6.555052296875,
+      "optimized": 6.616794843625001,
+      "U-O3": 13.238132333374999
+    },
+    "optimized_speedup_vs_reference": 2.000686532714457,
+    "optimized_time_over_minimal": 1.0094190776753125,
+    "accepted": true,
+    "byte_identical_pairs": 8,
+    "valid_signatures": 24,
+    "mean_parent_peak_mib": {
+      "minimal": 18.8515625,
+      "optimized": 18.12890625,
+      "U-O3": 17.78125
+    },
+    "max_optimized_parent_peak_mib": 18.421875
+  },
+  "power_after": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=24445027)\t100%; charged; 0:00 remaining present: true",
+  "thermal_after": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "measurement_script_sha256": "9033440ab96cff3a12bee83a9d8a42bd5defe17fa5883626f569e91573056dc7"
+}

@@ -8,10 +8,8 @@
 #   lib<name>.so, .dylib on macOS   the kernels Python calls in its own process (qsb2/kernels.py), one for each
 #                      <name>_kernel.cpp here; lib<name>_plain is the same without the SHA-256 instructions, for tests
 #
-# The CPU builds are compiled with -O2 on every architecture. -O3 was measured on x86-64 (docs/opt-cpu.md, "-O2
-# against -O3"): what it gained it gained by unrolling loops that the source now unrolls itself, and it lost about a
-# tenth of mode 8 with 16 lanes in search_cpu. On 64-bit ARM neither level was measured. No -march: search_cpu runs
-# on every x86-64 CPU and picks its width when it starts.
+# The reference CPU executables keep their upstream -O2 policy. search_cpu has no -march restriction and
+# selects its width at startup. The in-process legacy kernels below use -O3, matching the M4 ablation builds.
 set -eu
 cpu_only=0
 case "${1:-}" in

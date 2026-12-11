@@ -36,7 +36,8 @@ def hold_signer(lock, entered, release):
 def crash_before_publish(lock):
     write = cli._atomic_private_write
     def interrupted(path, text):
-        if path == cli._spend_path(lock): os._exit(73)
+        # The signer resolves symlinks, including macOS /var -> /private/var.
+        if os.path.realpath(path) == os.path.realpath(cli._spend_path(lock)): os._exit(73)
         write(path, text)
     with patch.object(cli, '_atomic_private_write', interrupted):
         cli._sign_once(SimpleNamespace(file=lock), lambda *_: DummyTx())
