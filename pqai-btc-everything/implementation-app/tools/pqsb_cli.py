@@ -108,7 +108,8 @@ def pick_hardware(mode):
     keys = [k for k, _ in A.hardware_choices()]
     for i, (k, label) in enumerate(A.hardware_choices(), 1):
         say(f'  {i}  {label}')
-    say(f'  m  measure this machine now: the search the spend will use, for about {A.MEASURE_SECONDS} seconds')
+    search_name = 'the reference search' if mode == 'legacy' else 'the signing search'
+    say(f'  m  measure this machine now: {search_name}, for about {A.MEASURE_SECONDS} seconds')
     got = ask('hardware', 'Hardware', '1', [str(i) for i in range(1, len(keys) + 1)] + ['m'])
     if got == 'm':
         measure(mode)

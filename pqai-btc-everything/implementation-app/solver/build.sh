@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the solver next to this script.
+# Builds beside this script. --cpu-only skips Metal and CUDA; CXX selects the C++ compiler.
 #   search      GPU build, if nvcc is on the PATH
 #   search_cpu  CPU build of the same code, for testing
 #   search_armsha_cpu  on 64-bit ARM only: the CPU build with the SHA-256 instructions (sha256_armv8.h)
@@ -12,19 +12,27 @@
 # against -O3"): what it gained it gained by unrolling loops that the source now unrolls itself, and it lost about a
 # tenth of mode 8 with 16 lanes in search_cpu. On 64-bit ARM neither level was measured. No -march: search_cpu runs
 # on every x86-64 CPU and picks its width when it starts.
-set -e
+set -eu
+cpu_only=0
+case "${1:-}" in
+    "") ;;
+    --cpu-only) cpu_only=1; shift ;;
+    *) echo "usage: $0 [--cpu-only]" >&2; exit 2 ;;
+esac
+[ "$#" -eq 0 ] || { echo "usage: $0 [--cpu-only]" >&2; exit 2; }
+CXX=${CXX:-c++}
 cd "$(dirname "$0")"
-g++ -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -pthread -o search_cpu search.cu
+"$CXX" -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -pthread -o search_cpu search.cu
 echo "built search_cpu"
 case "$(uname -m)" in
     arm64|aarch64)
-        g++ -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -DQSB_ARM_SHA -pthread -o search_armsha_cpu search.cu
+        "$CXX" -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -DQSB_ARM_SHA -pthread -o search_armsha_cpu search.cu
         echo "built search_armsha_cpu"
         ;;
     x86_64|amd64)
         # Only where this CPU has the instructions: elsewhere the build would stop at its first hash.
         if grep -qw sha_ni /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.leaf7_features 2>/dev/null | grep -qw SHA; then
-            g++ -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -DQSB_X86_SHA -msha -msse4.1 -pthread -o search_shani_cpu search.cu
+            "$CXX" -O2 -std=gnu++17 -x c++ -DQSB_HOST_BUILD -DQSB_X86_SHA -msha -msse4.1 -pthread -o search_shani_cpu search.cu
             echo "built search_shani_cpu"
         else
             rm -f search_shani_cpu
@@ -40,11 +48,11 @@ sha=; case "$(uname -m)" in arm64|aarch64) grep -qw sha2 /proc/cpuinfo 2>/dev/nu
 for kernel in *_kernel.cpp; do
     [ -f "$kernel" ] || continue
     name=${kernel%.cpp}
-    g++ -O3 -std=gnu++17 -shared -fPIC -pthread $sha -o "lib$name.$lib" "$kernel"
-    g++ -O3 -std=gnu++17 -shared -fPIC -pthread -DPQSB_PLAIN_SHA -o "lib${name}_plain.$lib" "$kernel"
+    "$CXX" -O3 -std=gnu++17 -shared -fPIC -pthread $sha -o "lib$name.$lib" "$kernel"
+    "$CXX" -O3 -std=gnu++17 -shared -fPIC -pthread -DPQSB_PLAIN_SHA -o "lib${name}_plain.$lib" "$kernel"
     echo "built lib$name.$lib and lib${name}_plain.$lib"
 done
-if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+if [ "$cpu_only" -eq 0 ] && [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
     # The kernels, as one source with the headers it includes written in, built into search_metal: compiled when it
     # starts. Where Xcode is installed, xcrun metal and metallib also compile them ahead into search.metallib, which
     # search_metal loads from its own directory in place of the source.
@@ -62,13 +70,15 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
     else
         echo "xcrun metal not found (no Xcode): search_metal compiles its kernels when it starts"
     fi
-    clang++ -O2 -std=gnu++17 -x c++ -c -o search_metal_host.o search_metal.cpp
-    clang++ -O2 -std=gnu++17 -fobjc-arc -c -o metal_runtime.o metal_runtime.mm
-    clang++ -o search_metal search_metal_host.o metal_runtime.o -framework Metal -framework Foundation
+    clan"$CXX" -O2 -std=gnu++17 -x c++ -c -o search_metal_host.o search_metal.cpp
+    clan"$CXX" -O2 -std=gnu++17 -fobjc-arc -c -o metal_runtime.o metal_runtime.mm
+    clan"$CXX" -o search_metal search_metal_host.o metal_runtime.o -framework Metal -framework Foundation
     rm -f search_metal_host.o metal_runtime.o
     echo "built search_metal"
 fi
-if command -v nvcc >/dev/null 2>&1; then
+if [ "$cpu_only" -eq 1 ]; then
+    echo "CPU-only build complete"
+elif command -v nvcc >/dev/null 2>&1; then
     nvcc -O3 -o search search.cu
     echo "built search"
 else

@@ -1,5 +1,8 @@
 # The legacy search on kernels in the signer's process
 
+> Historical experiment at `94d0bfe` and its ancestors. The retained-state APIs and `--kernels` option described here
+> are not part of `legacy-optimized`. See the [current implementation guide](../README.md#legacy-optimized-branch).
+
 `--kernels` on `legacy spend` and `legacy demo`: the nonces from `solver/nonce_kernel.cpp`
 (`docs/opt-legacy-nonce-kernel.md`), the subsets from `solver/fused_kernel.cpp` (`docs/opt-legacy-fused.md`), both
 called by Python in its own process (`qsb2/kernels.py`). The spend is the one `legacy_four_solver.search` finds, at

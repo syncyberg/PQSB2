@@ -2,6 +2,70 @@
 
 Practical, quantum safe Bitcoin transactions with SegWit support and mempool propagation.
 
+## legacy-optimized branch
+
+Legacy signing uses `qsb2.legacy_optimized.search` by default. It preserves the script, parameter sets,
+nonce order and first-valid disjoint-subset selection of `legacy-opt/cpu` at `94d0bfe`.
+
+The implementation retains on-demand native nonces, full-block prefix and fixed-schedule reuse, four interleaved
+SHA chains, cross-component digest fusion for compatible layouts, and Walker's reuse of adjacent subset prefixes.
+It removes the per-subset retained-state cache and preparation API, partial-round nonce reuse, the leading-64-bit
+nonce prefilter, and host rank jumping. Exact scalar lookup, the safe bitmap filters and disjointness checks remain.
+No experiment switches or cache tuning are needed. Unequal layouts, including level 140, use separate component kernels.
+
+Build and validate from this directory:
+
+```sh
+solver/build.sh --cpu-only
+(cd verifier && cargo build --release --locked)
+python3 -m unittest discover -s tests -p 'legacy_*.py'
+QSB_PLAIN_SHA=1 python3 -m unittest discover -s tests -p 'legacy_*.py'
+python3 tests/run.py
+python3 tests/wallet_hardening.py
+python3 tests/once.py
+```
+
+`CXX` selects the C++17 compiler. `--cpu-only` skips Metal and CUDA. A normal `solver/build.sh` still builds those
+backends when available. Native libraries are built at `-O3`. The optimized kernels use ARM SHA instructions
+where enabled by the compiler; the same source has a portable C++ implementation elsewhere. `QSB_PLAIN_SHA=1`
+selects the portable build for verification. Rebuild after switching branches: incompatible native ABIs fail with
+a rebuild message before any context is allocated.
+
+The existing `legacy spend` and `legacy demo` commands and both builders use optimized CPU signing automatically.
+`--solver PATH` explicitly selects a reference CPU/GPU solver; `--python` and `--hybrid` retain their existing meanings.
+The former `--kernels` flag is removed. Unsupported subset layouts use native nonces with the reference subset solver.
+
+```python
+from qsb2 import legacy_optimized
+
+sequence, locktime, solution, figures = legacy_optimized.search(lock, outpoint, outputs, log=None)
+```
+
+The call owns and releases native resources on success, error and cancellation. `threads=0` uses all CPU cores;
+a positive `threads` limits native worker concurrency. The optional `solver` argument supplies only the unsupported-layout
+fallback. The low-level `subsets_of(...)` context can be reused sequentially for the same lock/outpoint and must be
+closed, preferably with `with`. It holds fixed schedules, not a state for each possible subset.
+`legacy_fused`, `prepare`, `cache_bytes`, `subsets=` and `nonce_solver` are removed. `figures` no longer includes `cached`.
+
+The selection came from a 24-input M4 Pro holdout at level 124: 1.685x over the matched `-O3` reference, with an
+adjusted 97.5% interval of 1.509–1.960x and about 19 MiB parent peak RSS. Those numbers describe the frozen experimental
+candidate before this cleanup. They do not establish a best implementation on every architecture or level.
+End-to-end performance at 132/140 and the portable backend is not established by that holdout. This branch does not
+add x86 SHA-NI to the new kernels; an existing x86 reference solver remains available explicitly.
+
+For repeatable complete-signing measurements on this checkout:
+
+```sh
+python3 tests/legacy_bench.py --level 124 --spends 8 --output /tmp/legacy-bench.json
+# Optionally add --solver /path/to/pinned/reference/search_armsha_cpu.
+```
+
+The benchmark uses independent public fixtures, alternating implementation order and fresh processes. It includes
+context construction, search, teardown, scriptSig construction and serialization. Each pair must produce identical
+transaction bytes, pass the script model and independent Bitcoin Core verifier, and reject a changed output.
+`legacy rate` and the builders' inherited estimates describe reference searches; they do not model fusion's complete-signing gain.
+The historical measurements below and in `docs/opt-legacy-*.md` refer to their original implementations.
+
 ## Introduction
 
 QSB builds on Binohash to give one-time signatures for Bitcoin using existing Script instructions, without relying on
@@ -113,7 +177,7 @@ solver/build.sh                           # the solver: the CPU build; with the 
 (cd verifier && cargo build --release)    # Bitcoin Core's consensus library, for the checks; needs Rust and a C++ compiler
 python3 tests/run.py                      # the quick tests, about a minute
 python3 -m qsb2 count                     # every lock: bytes, operations, figures, times
-python3 -m qsb2 legacy rate               # the legacy search's rates on this machine, and the time to sign each level
+python3 -m qsb2 legacy rate               # reference Python rates, not the optimized complete-signing path
 python3 -m qsb2 p2wsh rate                # the SegWit search's rate on this machine, and the time to sign each level
 ```
 
@@ -163,11 +227,9 @@ python3 -m qsb2 legacy spend lock.json --funding fund.hex --to ADDRESS --fee F
 An ordinary wallet cannot pay a bare script, so `fundtx` builds the funding transaction. It can also sign it with the
 key of an ordinary P2WPKH output (`--key`, see [`docs/legacy.md`](docs/legacy.md)). The funding output holds the whole
 script, about 10,000 bytes, so the funding transaction alone costs about 40,000 sats at 4 sat/vB. Both transactions
-are nonstandard: send the funding and then the spend to a miner that takes nonstandard transactions. `spend` searches
-with the solver when one is built (`--solver PATH`, or `--python` for the Python search), except the plain CPU build
-`search_cpu` on a CPU with the SHA-256 instructions, where Python's hashlib uses them and the Python search is faster.
-Levels up to 124 take minutes in Python or with a CPU build that has the SHA instructions; 132 and 140 need the GPU
-build.
+are nonstandard: send the funding and then the spend to a miner that takes nonstandard transactions. `spend` defaults
+to the optimized CPU implementation described above. `--solver PATH` selects a reference CPU or GPU build and
+`--python` selects the Python search. Complete-signing performance on the higher levels has not been remeasured here.
 
 **Secrets and one use.** `lock.json` holds the secrets. It is written with mode 600; never commit it or send it. A
 lock is spent once. The tools refuse a second, different spend, which would show more openings.
@@ -212,6 +274,7 @@ publish the page; `python3 tests/scan.py` tests it (end to end on regtest with `
 | `qsb2/p2wsh_pins.py` | SegWit PQSB's earlier lock, with pins, and its levels: no longer made, still loaded and spent |
 | `qsb2/p2wsh.py` | what SegWit PQSB builds on: key generation, the gates, digests, the signer's test and search; the P2WSH lock without pins |
 | `qsb2/legacy_four.py` | Legacy PQSB and its levels: script, figures, search on every core, scriptSig |
+| `qsb2/legacy_optimized.py` | Default Legacy CPU search with bounded prefix reuse |
 | `qsb2/legacy_four_solver.py` | Legacy PQSB's jobs for the solver, modes 7 and 8, and its runs |
 | `qsb2/estimates.py` | the rates measured before, and the time estimates from them |
 | `qsb2/solver.py` | SegWit PQSB's jobs for the solver, and its runs |

@@ -1,5 +1,10 @@
 # solver
 
+The default Legacy CPU path now calls `nonce_kernel.cpp` and `fused_kernel.cpp` as shared libraries.
+`solver/build.sh --cpu-only` builds them and the reference CPU solvers without GPU tooling; `CXX` selects the compiler.
+The descriptions of `search.cu` below apply to explicit reference/GPU backends and SegWit.
+See the [branch guide](../README.md#legacy-optimized-branch).
+
 The signer's searches for both locks: one CUDA source, `search.cu`, built for a GPU with `nvcc` or for the CPU with
 `g++`.
 

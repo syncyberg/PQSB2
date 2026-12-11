@@ -44,10 +44,10 @@ inline void make_kw(const uint32_t w16[16], uint32_t kw[64]) {
     for (int i = 0; i < 64; i++) kw[i] = w[i] + K256[i];
 }
 
-// Rounds `from` .. `to` - 1 of a block on the working variables v, from the block's schedule. Plain C++.
-inline void rounds(uint32_t v[8], const uint32_t* kw, int from, int to) {
+// All 64 rounds of a block on the working variables v, from its schedule. Plain C++.
+inline void rounds(uint32_t v[8], const uint32_t* kw) {
     uint32_t a = v[0], b = v[1], c = v[2], d = v[3], e = v[4], f = v[5], g = v[6], h = v[7];
-    for (int i = from; i < to; i++) {
+    for (int i = 0; i < 64; i++) {
         uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + kw[i];
         uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
         h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
@@ -111,17 +111,14 @@ inline void compress_kw_x4(uint32_t (*s)[8], const uint32_t* const kw[4], uint32
 
 #define FK_QUAD(L, w0, w1, w2, w3)                                                    \
     {                                                                                 \
-        if (go) {                                                                     \
-            const uint32x4_t wk = vaddq_u32(m##L[w0], kq), t = a##L;                  \
-            a##L = vsha256hq_u32(a##L, e##L, wk);                                     \
-            e##L = vsha256h2q_u32(e##L, t, wk);                                       \
-        }                                                                             \
+        const uint32x4_t wk = vaddq_u32(m##L[w0], kq), t = a##L;                  \
+        a##L = vsha256hq_u32(a##L, e##L, wk);                                     \
+        e##L = vsha256h2q_u32(e##L, t, wk);                                       \
         if (more) m##L[w0] = vsha256su1q_u32(vsha256su0q_u32(m##L[w0], m##L[w1]), m##L[w2], m##L[w3]); \
     }
 #define FK_QUAD4(q, w0, w1, w2, w3)                                                   \
     {                                                                                 \
         const uint32x4_t kq = vld1q_u32(K256 + 16 * r + 4 * (q));                     \
-        const bool go = 4 * r + (q) >= skip;                                          \
         FK_QUAD(0, w0, w1, w2, w3) FK_QUAD(1, w0, w1, w2, w3) FK_QUAD(2, w0, w1, w2, w3) FK_QUAD(3, w0, w1, w2, w3) \
     }
 
@@ -134,7 +131,6 @@ inline void compress_x4(uint32_t (*s)[8], const uint32_t* const w[4]) {
     uint32x4_t a0 = vld1q_u32(s[0]), e0 = vld1q_u32(s[0] + 4), a1 = vld1q_u32(s[1]), e1 = vld1q_u32(s[1] + 4);
     uint32x4_t a2 = vld1q_u32(s[2]), e2 = vld1q_u32(s[2] + 4), a3 = vld1q_u32(s[3]), e3 = vld1q_u32(s[3] + 4);
     const uint32x4_t A0 = a0, E0 = e0, A1 = a1, E1 = e1, A2 = a2, E2 = e2, A3 = a3, E3 = e3;
-    const int skip = 0;
     for (int r = 0; r < 4; r++) {
         const bool more = r < 3;
         FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
@@ -145,34 +141,12 @@ inline void compress_x4(uint32_t (*s)[8], const uint32_t* const w[4]) {
     vst1q_u32(s[3], vaddq_u32(a3, A3)); vst1q_u32(s[3] + 4, vaddq_u32(e3, E3));
 }
 
-// One compression of four blocks from one state, when the blocks agree in their first 4 * skip words: the
-// rounds of those words are the same for the four and are not done again. working: the working variables after
-// those 4 * skip rounds (rounds()). out[i]: the state after block w[i].
-inline void compress_x4_from(const uint32_t state[8], const uint32_t working[8], int skip, const uint32_t* const w[4],
-                             uint32_t (*out)[8]) {
-    uint32x4_t m0[4] = {vld1q_u32(w[0]), vld1q_u32(w[0] + 4), vld1q_u32(w[0] + 8), vld1q_u32(w[0] + 12)};
-    uint32x4_t m1[4] = {vld1q_u32(w[1]), vld1q_u32(w[1] + 4), vld1q_u32(w[1] + 8), vld1q_u32(w[1] + 12)};
-    uint32x4_t m2[4] = {vld1q_u32(w[2]), vld1q_u32(w[2] + 4), vld1q_u32(w[2] + 8), vld1q_u32(w[2] + 12)};
-    uint32x4_t m3[4] = {vld1q_u32(w[3]), vld1q_u32(w[3] + 4), vld1q_u32(w[3] + 8), vld1q_u32(w[3] + 12)};
-    const uint32x4_t A = vld1q_u32(state), E = vld1q_u32(state + 4);
-    uint32x4_t a0 = vld1q_u32(working), e0 = vld1q_u32(working + 4), a1 = a0, e1 = e0, a2 = a0, e2 = e0, a3 = a0, e3 = e0;
-    for (int r = 0; r < 4; r++) {
-        const bool more = r < 3;
-        FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
-    }
-    vst1q_u32(out[0], vaddq_u32(a0, A)); vst1q_u32(out[0] + 4, vaddq_u32(e0, E));
-    vst1q_u32(out[1], vaddq_u32(a1, A)); vst1q_u32(out[1] + 4, vaddq_u32(e1, E));
-    vst1q_u32(out[2], vaddq_u32(a2, A)); vst1q_u32(out[2] + 4, vaddq_u32(e2, E));
-    vst1q_u32(out[3], vaddq_u32(a3, A)); vst1q_u32(out[3] + 4, vaddq_u32(e3, E));
-}
-
 // SHA-256 of each of four digests, given and returned as eight words.
 inline void hash_digests_x4(const uint32_t (*in)[8], uint32_t (*out)[8]) {
     const uint32x4_t pad = {0x80000000u, 0, 0, 0}, bits = {0, 0, 0, 256}, A = vld1q_u32(IV), E = vld1q_u32(IV + 4);
     uint32x4_t m0[4] = {vld1q_u32(in[0]), vld1q_u32(in[0] + 4), pad, bits}, m1[4] = {vld1q_u32(in[1]), vld1q_u32(in[1] + 4), pad, bits};
     uint32x4_t m2[4] = {vld1q_u32(in[2]), vld1q_u32(in[2] + 4), pad, bits}, m3[4] = {vld1q_u32(in[3]), vld1q_u32(in[3] + 4), pad, bits};
     uint32x4_t a0 = A, e0 = E, a1 = A, e1 = E, a2 = A, e2 = E, a3 = A, e3 = E;
-    const int skip = 0;
     for (int r = 0; r < 4; r++) {
         const bool more = r < 3;
         FK_QUAD4(0, 0, 1, 2, 3) FK_QUAD4(1, 1, 2, 3, 0) FK_QUAD4(2, 2, 3, 0, 1) FK_QUAD4(3, 3, 0, 1, 2)
@@ -186,7 +160,7 @@ inline void hash_digests_x4(const uint32_t (*in)[8], uint32_t (*out)[8]) {
 inline void compress_kw(uint32_t s[8], const uint32_t* kw) {
     uint32_t v[8];
     memcpy(v, s, 32);
-    rounds(v, kw, 0, 64);
+    rounds(v, kw);
     for (int i = 0; i < 8; i++) s[i] += v[i];
 }
 
@@ -203,17 +177,6 @@ inline void compress_kw_x4(uint32_t (*s)[8], const uint32_t* const kw[4], uint32
 
 inline void compress_x4(uint32_t (*s)[8], const uint32_t* const w[4]) {
     for (int i = 0; i < 4; i++) compress(s[i], w[i]);
-}
-
-inline void compress_x4_from(const uint32_t state[8], const uint32_t working[8], int skip, const uint32_t* const w[4],
-                             uint32_t (*out)[8]) {
-    for (int l = 0; l < 4; l++) {
-        uint32_t kw[64];
-        make_kw(w[l], kw);
-        memcpy(out[l], working, 32);
-        rounds(out[l], kw, 4 * skip, 64);
-        for (int i = 0; i < 8; i++) out[l][i] += state[i];
-    }
 }
 
 inline void hash_digests_x4(const uint32_t (*in)[8], uint32_t (*out)[8]) {

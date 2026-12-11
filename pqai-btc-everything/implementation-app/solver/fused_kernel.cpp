@@ -9,19 +9,16 @@
 //   * every full block before the end of the script code is the same at every nonce, so
 //     the hash state after those blocks (the "midstate") is a function of the subset alone.
 //
-// The kernel computes midstates in rank order (lexicographic in script positions), keeps
-// them in memory up to a given number, and for one nonce finishes each with the blocks
-// that hold the end of the transaction, hashes the digest again and looks the result up in
-// the three components' tables. It reports every hit; the caller applies the rule of
-// the search on the solver (qsb2/legacy_four_solver.py, mode 8) to them, so the
-// signature found is the one that search finds.
+// Consecutive subsets share their unchanged hash prefixes through Walker. Four lanes
+// finish those prefixes and the nonce-dependent tail. No per-subset state survives
+// a search call: memory depends on the script and worker count, not the search space.
+// Hits are sorted by rank so the caller preserves the reference solver's first match.
 //
 // The lookup is that of qsb2/legacy.py (_lookup): with x = 2 (z1 - z0) mod n, a key
 // next to x in the sorted table passes when its distance from x lies between a and L.
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -46,12 +43,7 @@ struct Kernel {
     std::vector<std::vector<uint64_t>> choose;
     Table table[3];
     uint64_t subsets;
-    // The ranks are cut into pieces of `piece`, which the threads take one at a time. The midstates of a piece are
-    // kept once a thread has computed them all: kept[i] says so for piece i, and only the first `room` pieces
-    // have a place in `cache`.
-    uint64_t piece, room;
-    std::vector<uint8_t> kept;
-    uint32_t* cache;
+    uint64_t piece;                     // ranks assigned to a worker at a time
     unsigned threads;
 };
 
@@ -63,20 +55,18 @@ struct Nonce {
     std::vector<uint8_t> near;            // 2^16 bits: the leading 16 bits a passing digest can have
 };
 
-// Finishes midstates at a nonce, four at a time, and records the hits of the three components. Without a nonce it
-// does nothing: the midstates are only being kept.
+// Finishes midstates at a nonce, four at a time, and records the three components' hits.
 struct Finisher {
     const Kernel& k;
-    const Nonce* nc;
+    const Nonce& nc;
     std::vector<Hit>& hits;
     uint32_t s[4][8];
     uint64_t rank[4];
     int held = 0;
 
-    Finisher(const Kernel& kernel, const Nonce* nonce, std::vector<Hit>& out) : k(kernel), nc(nonce), hits(out) {}
+    Finisher(const Kernel& kernel, const Nonce& nonce, std::vector<Hit>& out) : k(kernel), nc(nonce), hits(out) {}
 
     void push(const uint32_t* mid, uint64_t r) {
-        if (!nc) return;
         memcpy(s[held], mid, 32);
         rank[held] = r;
         if (++held == 4) run();
@@ -89,19 +79,19 @@ struct Finisher {
     }
 
     void run() {
-        const uint32_t* fin = nc->fin_kw.data();
+        const uint32_t* fin = nc.fin_kw.data();
         const uint32_t* const kw[4] = {fin, fin, fin, fin};
         uint32_t d[4][8];
-        compress_kw_x4(s, kw, nc->fin_blocks);
+        compress_kw_x4(s, kw, nc.fin_blocks);
         hash_digests_x4(s, d);
         for (int i = 0; i < held; i++) {
             uint32_t lead = d[i][0] >> 16;
-            if (!(nc->near[lead >> 3] >> (lead & 7) & 1)) continue;
+            if (!(nc.near[lead >> 3] >> (lead & 7) & 1)) continue;
             U256 z1 = {{(uint64_t)d[i][6] << 32 | d[i][7], (uint64_t)d[i][4] << 32 | d[i][5],
                         (uint64_t)d[i][2] << 32 | d[i][3], (uint64_t)d[i][0] << 32 | d[i][1]}};
             z1 = reduced(z1);
             for (uint32_t c = 0; c < 3; c++) {
-                U256 diff = sub_mod(z1, nc->z0[c]);
+                U256 diff = sub_mod(z1, nc.z0[c]);
                 int id = test_table(k.table[c], add_mod(diff, diff));
                 if (id >= 0) hits.push_back({rank[i], c, (uint32_t)id});
             }
@@ -190,59 +180,49 @@ struct Walker {
     }
 };
 
-// Ranks begin .. end - 1 at one nonce, or at none: the kept midstates as they are, the others computed four at a time. Each of
-// the four lanes holds one subset's state and runs it to the last nonce-free block; a lane that gets there hands
-// its midstate over and takes the next subset. The hits are not in rank order.
-void work(Kernel& k, const Nonce* nc, uint64_t begin, uint64_t end, std::vector<Hit>& hits) {
+// Each lane advances one subset to the last nonce-free block, emits its midstate,
+// and takes the next subset. Walker retains only prefixes shared by adjacent ranks.
+void work(const Kernel& k, const Nonce& nc, uint64_t begin, uint64_t end, std::vector<Hit>& hits) {
     Finisher fin(k, nc, hits);
-    const uint64_t index = begin / k.piece;
-    const bool whole = begin == index * k.piece && end == std::min(begin + k.piece, k.subsets);
-    const bool keep = whole && index < k.room;
     uint64_t r = begin;
-    if (k.kept[index]) {
-        for (; r < end; r++) fin.push(k.cache + 8 * r, r);
-    } else {
-        Walker walker(k);
-        walker.unrank(r);
-        const uint32_t* table = k.kw[k.t].data();
-        uint32_t s[4][8] = {}, at[4], from = 0;       // lane i: its subset's state before block at[i]; idle at k.full
-        uint64_t rank[4];
-        auto done = [&](int i) {
-            if (keep) memcpy(k.cache + 8 * rank[i], s[i], 32);
-            fin.push(s[i], rank[i]);
-        };
-        auto load = [&](int i) {                      // the next subset into lane i; false when none is left
-            while (r < end) {
-                at[i] = walker.start(from, s[i]);
-                rank[i] = r++;
-                if (r < end) from = walker.next();
-                if (at[i] < k.full) return true;
+    Walker walker(k);
+    walker.unrank(r);
+    const uint32_t* table = k.kw[k.t].data();
+    uint32_t s[4][8] = {}, at[4], from = 0;       // lane i: its subset's state before block at[i]; idle at k.full
+    uint64_t rank[4];
+    auto done = [&](int i) {
+        fin.push(s[i], rank[i]);
+    };
+    auto load = [&](int i) {                      // the next subset into lane i; false when none is left
+        while (r < end) {
+            at[i] = walker.start(from, s[i]);
+            rank[i] = r++;
+            if (r < end) from = walker.next();
+            if (at[i] < k.full) return true;
+            done(i);
+        }
+        at[i] = k.full;
+        return false;
+    };
+    int live = 0;
+    for (int i = 0; i < 4; i++) live += load(i);
+    while (live) {
+        uint32_t steps = k.full;                  // the blocks until the first lane gets to the end
+        const uint32_t* kw[4];
+        for (int i = 0; i < 4; i++) {
+            bool idle = at[i] == k.full;
+            if (!idle) steps = std::min(steps, k.full - at[i]);
+            kw[i] = table + 64 * (idle ? 0 : at[i]);          // an idle lane hashes blocks to no use
+        }
+        compress_kw_x4(s, kw, steps);
+        for (int i = 0; i < 4; i++) {
+            if (at[i] == k.full) continue;
+            at[i] += steps;
+            if (at[i] == k.full) {
                 done(i);
-            }
-            at[i] = k.full;
-            return false;
-        };
-        int live = 0;
-        for (int i = 0; i < 4; i++) live += load(i);
-        while (live) {
-            uint32_t steps = k.full;                  // the blocks until the first lane gets to the end
-            const uint32_t* kw[4];
-            for (int i = 0; i < 4; i++) {
-                bool idle = at[i] == k.full;
-                if (!idle) steps = std::min(steps, k.full - at[i]);
-                kw[i] = table + 64 * (idle ? 0 : at[i]);          // an idle lane hashes blocks to no use
-            }
-            compress_kw_x4(s, kw, steps);
-            for (int i = 0; i < 4; i++) {
-                if (at[i] == k.full) continue;
-                at[i] += steps;
-                if (at[i] == k.full) {
-                    done(i);
-                    live += (int)load(i) - 1;
-                }
+                live += (int)load(i) - 1;
             }
         }
-        if (keep) k.kept[index] = 1;
     }
     fin.flush();
 }
@@ -251,14 +231,17 @@ void work(Kernel& k, const Nonce* nc, uint64_t begin, uint64_t end, std::vector<
 
 extern "C" {
 
+// Checked before binding fk_create, whose signature differs from the research build.
+uint32_t fk_abi_version() { return 2; }
+
 // code: the preimage up to the end of the script code. pos: the offsets of the n free pushes in it, ascending.
-// t: the pushes a subset deletes. cache_subsets: the midstates to keep in memory, 32 bytes each. piece: the ranks a
-// thread takes at a time. Returns null when the layout is not one this kernel handles.
+// t: the pushes a subset deletes. piece: ranks assigned to a thread at a time.
+// Returns null when the layout is not one this kernel handles.
 void* fk_create(const uint8_t* code, uint32_t code_len, const uint32_t* pos, uint32_t n, uint32_t t,
-                uint64_t cache_subsets, uint32_t piece, uint32_t threads) {
+                uint32_t piece, uint32_t threads) {
     if (t < 1 || t > MAX_T || n < t || code_len < 10 * t || !piece) return nullptr;
     for (uint32_t i = 0; i < n; i++)
-        if (pos[i] + 10 > code_len || (i && pos[i] < pos[i - 1] + 10)) return nullptr;
+        if (pos[i] > code_len - 10 || (i && pos[i] < pos[i - 1] + 10)) return nullptr;
     Kernel* k = new Kernel;
     k->code.assign(code, code + code_len);
     k->pos.assign(pos, pos + n);
@@ -291,11 +274,6 @@ void* fk_create(const uint8_t* code, uint32_t code_len, const uint32_t* pos, uin
     }
     k->subsets = k->choose[n][t];
     k->piece = piece;
-    const uint64_t pieces = (k->subsets + piece - 1) / piece;
-    k->kept.assign(pieces, 0);
-    k->room = std::min<uint64_t>(cache_subsets / piece, pieces);
-    k->cache = k->room ? (uint32_t*)malloc(32 * std::min<uint64_t>(k->room * piece, k->subsets)) : nullptr;
-    if (!k->cache) k->room = 0;
     k->threads = threads ? threads : std::max(1u, std::thread::hardware_concurrency());
     return k;
 }
@@ -305,16 +283,6 @@ void* fk_create(const uint8_t* code, uint32_t code_len, const uint32_t* pos, uin
 void fk_set_table(void* handle, uint32_t comp, const uint8_t* keys, const uint32_t* ids, uint32_t count,
                   const uint8_t* a, const uint8_t* L) {
     ((Kernel*)handle)->table[comp].set(keys, ids, count, a, L);
-}
-
-uint64_t fk_subsets(void* handle) { return ((Kernel*)handle)->subsets; }
-// The number of midstates kept.
-uint64_t fk_cached(void* handle) {
-    const Kernel& k = *(Kernel*)handle;
-    uint64_t total = 0;
-    for (uint64_t i = 0; i < k.kept.size(); i++)
-        if (k.kept[i]) total += std::min(k.piece, k.subsets - i * k.piece);
-    return total;
 }
 
 // Searches ranks start .. start + count - 1 at one nonce. tail: the preimage after the script code. z0: the three
@@ -357,14 +325,14 @@ uint64_t fk_search(void* handle, const uint8_t* tail, uint32_t tail_len, const u
         }
     }
     // The threads take the pieces as they come free: the cores are not equally fast, and early ranks cost more
-    // than late ones. A piece is marked as kept by the one thread that has it, so the marks need no lock.
+    // than late ones.
     const uint64_t stop = start + count, first_piece = start / k.piece, last_piece = (stop - 1) / k.piece;
     unsigned threads = (unsigned)std::min<uint64_t>(k.threads, last_piece - first_piece + 1);
     std::atomic<uint64_t> next(first_piece);
     std::vector<std::vector<Hit>> found(threads);
     auto worker = [&](unsigned i) {
         for (uint64_t index; (index = next.fetch_add(1)) <= last_piece;)
-            work(k, &nc, std::max(start, index * k.piece), std::min(stop, (index + 1) * k.piece), found[i]);
+            work(k, nc, std::max(start, index * k.piece), std::min(stop, (index + 1) * k.piece), found[i]);
     };
     std::vector<std::thread> pool;
     for (unsigned i = 1; i < threads; i++) pool.emplace_back(worker, i);
@@ -377,26 +345,6 @@ uint64_t fk_search(void* handle, const uint8_t* tail, uint32_t tail_len, const u
     return all.size();
 }
 
-// Computes and keeps the midstates of every piece that has room and is not kept yet. They depend on the script
-// and the outpoint only, so this can be done before the outputs of the spend are known.
-void fk_fill(void* handle) {
-    Kernel& k = *(Kernel*)handle;
-    std::atomic<uint64_t> next(0);
-    auto worker = [&]() {
-        std::vector<Hit> none;
-        for (uint64_t index; (index = next.fetch_add(1)) < k.room;)
-            if (!k.kept[index]) work(k, nullptr, index * k.piece, std::min(k.subsets, (index + 1) * k.piece), none);
-    };
-    std::vector<std::thread> pool;
-    for (unsigned i = 1; i < k.threads; i++) pool.emplace_back(worker);
-    worker();
-    for (auto& th : pool) th.join();
-}
-
-void fk_destroy(void* handle) {
-    Kernel* k = (Kernel*)handle;
-    free(k->cache);
-    delete k;
-}
+void fk_destroy(void* handle) { delete (Kernel*)handle; }
 
 }  // extern "C"

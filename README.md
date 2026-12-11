@@ -1,5 +1,10 @@
 # Practical Quantum Safe Bitcoin
 
+This checkout is the `legacy-optimized` branch. Legacy signing defaults to the compact CPU implementation in
+[`qsb2/legacy_optimized.py`](pqai-btc-everything/implementation-app/qsb2/legacy_optimized.py).
+See its [build, API, validation and migration guide](pqai-btc-everything/implementation-app/README.md#legacy-optimized-branch).
+The benchmark tables below are inherited reference measurements, not measurements of this branch.
+
 This repository holds the paper *Practical Quantum Safe Bitcoin*, its implementation and benchmark records, and a Lean
 formalization of its mathematical results. The paper builds two instances of practical quantum safe Bitcoin
 (PQSB): **Legacy PQSB** (PQSB-legacy in the paper), which depends on legacy Bitcoin Script, and **SegWit PQSB**
@@ -40,13 +45,12 @@ checks every transaction. On Windows, run everything in [WSL2](https://learn.mic
 Build once, then run everything below from `implementation-app`:
 
 ```sh
-git clone https://github.com/EspressoSystems/PQSB.git
-cd PQSB/pqai-btc-everything/implementation-app
+cd /path/to/checkout/pqai-btc-everything/implementation-app
 solver/build.sh                           # the solver: CPU builds, Metal on Apple silicon, CUDA where nvcc is found
 (cd verifier && cargo build --release)    # Bitcoin Core's consensus library
 ```
 **With an NVIDIA GPU**, `solver/build.sh` also builds the GPU solver, `search`, once `nvcc` (the CUDA compiler) is on
-the PATH, and the tools then use it instead of the CPU. On Linux, install NVIDIA's
+the PATH, and SegWit uses it automatically. For Legacy, select it explicitly with `--solver solver/search`. On Linux, install NVIDIA's
 [CUDA toolkit](https://developer.nvidia.com/cuda-downloads). On Windows, the NVIDIA driver you have already serves
 WSL2: install only the toolkit inside WSL2, from NVIDIA's WSL-Ubuntu repository (`sudo apt install cuda-toolkit`
 after adding it), and never a Linux driver. Then put `/usr/local/cuda/bin` on the PATH and run `solver/build.sh`

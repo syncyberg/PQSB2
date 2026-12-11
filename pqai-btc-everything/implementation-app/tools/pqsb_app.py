@@ -253,6 +253,7 @@ def estimate_now():
     r, src = rates_of(STATE['hardware'], STATE['mode'])
     if r is None: return dict(text=src, seconds=None)
     s = estimates.seconds(STATE['mode'], lock_of(STATE['mode'], STATE['level'], earlier_open(), plain_open()), r)
+    if STATE['mode'] == 'legacy': src = 'reference search estimate; ' + src
     return dict(seconds=s, when=estimates.when(s), source=src,
                 text=f'About {estimates.when(s)} expected at level {STATE["level"]}, {src}.')
 
@@ -277,9 +278,7 @@ def measure_args(mode):
 
 
 def api_measure(b):
-    """This machine's rates for the current mode: the search the spend will use (the solver built in solver/, or Python
-    for Legacy PQSB when no solver is built) run for about MEASURE_SECONDS. The estimates then use these rates, and the
-    hardware is set to this machine."""
+    """Measure SegWit signing or the Legacy reference search for about MEASURE_SECONDS."""
     mode = STATE['mode']
     args, s = measure_args(mode), solver.default_solver()
     build = os.path.basename(s) if s else 'Python on every core'

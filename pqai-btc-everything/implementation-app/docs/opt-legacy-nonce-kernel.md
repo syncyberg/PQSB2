@@ -1,5 +1,8 @@
 # The nonces of a legacy spend from a kernel in the signer's process
 
+> Historical experiment at `94d0bfe` and its ancestors. The retained-state APIs and `--kernels` option described here
+> are not part of `legacy-optimized`. See the [current implementation guide](../README.md#legacy-optimized-branch).
+
 `qsb2/legacy_nonce.py` and `solver/nonce_kernel.cpp`, with `--kernels` on `legacy spend` and `legacy demo`. The nonces
 of component 0 come from a kernel that Python calls in its own process; the subsets still come from the solver. The
 spend is the one `legacy_four_solver.search` finds: `tests/legacy_nonce.py` compares the two on fixed locks

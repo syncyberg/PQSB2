@@ -21,7 +21,25 @@ def built(name):
     return os.path.exists(path(name))
 
 
-def library(name):
+def library(name, abi=None):
     """The kernel `name` (solver/<name>.cpp), loaded."""
     if not built(name): raise SystemExit(f'{path(name)} is not built: run solver/build.sh')
-    return ctypes.CDLL(path(name))
+    try:
+        lib = ctypes.CDLL(path(name))
+    except OSError as error:
+        raise SystemExit(f'cannot load {path(name)}: {error}; run solver/build.sh') from error
+    if abi:
+        symbol, expected = abi
+        version = getattr(lib, symbol, None)
+        if version is not None:
+            version.restype = ctypes.c_uint32
+            version.argtypes = []
+        if version is None or version() != expected:
+            raise SystemExit(f'{path(name)} has an incompatible ABI: run solver/build.sh')
+    return lib
+
+
+def uint32(value, name, minimum=0):
+    """Reject values ctypes would otherwise silently wrap at the native boundary."""
+    if not isinstance(value, int) or not minimum <= value < 1 << 32:
+        raise ValueError(f'{name} must be an integer in [{minimum}, 2^32)')

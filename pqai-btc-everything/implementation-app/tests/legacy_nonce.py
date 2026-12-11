@@ -6,8 +6,7 @@ instructions.
 1. The kernel reports exactly the sequence numbers that pass in Python: on made-up preimages of every alignment,
    against hashlib and legacy._lookup (the sequence number can lie anywhere in a 64-byte block, or across two), and
    on a real lock against legacy_four_solver.nonce_hit.
-2. The bound behind the kernel's test on the leading bits of the two digests.
-3. The search with the kernel's nonces returns what legacy_four_solver.search returns (tests/legacy_search.py), and
+2. The search with the kernel's nonces returns what legacy_four_solver.search returns (tests/legacy_search.py), and
    its spends are accepted.
 """
 import hashlib
@@ -16,6 +15,7 @@ import random
 import struct
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_fixtures as fixtures  # noqa: E402
@@ -58,21 +58,28 @@ class NonceKernelMatchesPython(unittest.TestCase):
             total += len(expected)
         self.assertGreater(total, 500, 'too few tries pass: the test would show little')
 
-    def test_the_bound_behind_the_leading_bits_test(self):
-        """The kernel skips a try from the leading 64 bits of its two digests, t1 and t0: it relies on the leading
-        64 bits of 2 (z1 - z0) mod n being 2 (t1 - t0) + c modulo 2^64 with c from -4 to 2, for digests below n."""
-        rnd = random.Random(11)
-        edges = [0, 1, 2, N - 1, N - 2, N // 2, N // 2 + 1, (N - 1) // 2, 1 << 192, (1 << 192) - 1, 1 << 255,
-                 (1 << 255) - 1, 1 << 128, (1 << 129) - 1, N - (1 << 192), N - (1 << 129)]
-        numbers = edges + [rnd.randrange(N) for _ in range(300)]
-        numbers += [(z + d) % N for z in edges for d in (-(1 << 191), 1 << 191, -3, 3)]
-        seen = set()
-        for z1 in numbers:
-            for z0 in numbers + [(z1 + d) % N for d in (-1, 1, N // 2, N // 2 + 1, 1 << 192)]:
-                c = ((2 * (z1 - z0) % N >> 192) - 2 * ((z1 >> 192) - (z0 >> 192))) % (1 << 64)
-                c -= (c >= 1 << 63) << 64
-                seen.add(c)
-        self.assertTrue(seen <= set(range(-4, 3)), sorted(seen))
+    def test_overflow_retries_and_closed_handle(self):
+        seed, D, t, K, Ns, spends = fixtures.SMALL['restarts']
+        lock = fixtures.make_lock(seed, D, t, K, Ns)
+        pre = legacy._Pre(*fixtures.spend_of(lock, spends[0]))
+        count = 8000
+        expected = [(seq, *hit) for seq in range(count)
+                    if (hit := on_solver.nonce_hit(lock, pre, seq, 500_000_000))]
+        self.assertGreater(len(expected), 2)
+        with mock.patch.object(legacy_nonce, 'MAX_HITS', 2):
+            with legacy_nonce.at_locktime(lock, pre, 500_000_000, threads=2) as kernel:
+                hits, done = [], 0
+                while done < count:
+                    found, scanned = kernel.scan(done, count - done)
+                    self.assertGreater(scanned, 0)
+                    hits.extend(found)
+                    done += scanned
+                self.assertEqual(hits, expected)
+                for start, length in ((-1, 1), (0, -1), ((1 << 32) - 1, 2)):
+                    with self.assertRaises(ValueError): kernel.scan(start, length)
+                self.assertEqual(kernel.scan(1 << 32, 0), ([], 0))
+            with self.assertRaisesRegex(RuntimeError, 'closed'): kernel.scan(0, 1)
+            kernel.close()
 
     def test_a_lock(self):
         seed, D, t, K, Ns, spends = fixtures.SMALL['restarts']

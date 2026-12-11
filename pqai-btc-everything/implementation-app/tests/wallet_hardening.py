@@ -1053,9 +1053,9 @@ class WalletTests(unittest.TestCase):
             self.assertFalse(app.solver.is_cpu('search.exe'))
             self.assertEqual(app.build_name(), 'search_cpu')
             with patch.object(cli.legacy_four_solver, 'cpu_has_sha', return_value=True):
-                self.assertIsNone(cli.legacy_search_how(None))
+                self.assertIsNone(cli.legacy_four_solver.default_legacy_solver())
             with patch.object(cli.legacy_four_solver, 'cpu_has_sha', return_value=False):
-                self.assertEqual(cli.legacy_search_how(None), binary)
+                self.assertEqual(cli.legacy_four_solver.default_legacy_solver(), binary)
 
     def test_verifier_path_is_the_file_cargo_builds(self):
         self.assertEqual(os.path.basename(app.check.VERIFIER), 'qsb_verify.exe' if os.name == 'nt' else 'qsb_verify')

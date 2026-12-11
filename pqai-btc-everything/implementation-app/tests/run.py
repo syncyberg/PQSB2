@@ -322,10 +322,8 @@ def legacy_four_solver_hits():
 
 
 def legacy_default_solver():
-    """The legacy commands' default search: the build default_solver picks, except search_cpu on a CPU with the SHA-256
-    instructions, where Python is faster; a build named with --solver is always taken."""
-    print('legacy: the search the commands choose')
-    from qsb2 import cli
+    """Reference solver selection; optimized CLI dispatch is covered in legacy_optimized.py."""
+    print('legacy: reference solver selection')
     f4, saved = legacy_four_solver, (legacy_four_solver.default_solver, legacy_four_solver.cpu_has_sha)
     d = solver.SOLVER_DIR
     try:
@@ -334,11 +332,9 @@ def legacy_default_solver():
                                 ('search', True, 'search'), ('search_metal', True, 'search_metal'), (None, True, None)):
             f4.default_solver = lambda: name and os.path.join(d, name)
             f4.cpu_has_sha = lambda: sha
-            got = cli.legacy_search_how(None)
+            got = f4.default_legacy_solver()
             test(f'only {name or "no build"}, {"with" if sha else "without"} the SHA instructions: '
                  f'{want or "Python"}', got == (want and os.path.join(d, want)), str(got))
-        test('search_cpu named with --solver: taken', cli.legacy_search_how(None, 'solver/search_cpu') == 'solver/search_cpu')
-        test('--python: Python', cli.legacy_search_how(None, 'python') is None)
     finally:
         f4.default_solver, f4.cpu_has_sha = saved
 

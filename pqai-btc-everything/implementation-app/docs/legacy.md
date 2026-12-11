@@ -92,10 +92,11 @@ H_i + 2t_i + 1 - 2j, and the late rolls U - 11 and U - 10.
 
 ## Signing
 
-`legacy spend` and `legacy demo` search with the solver in `solver/` when one is built (`--solver PATH` names one),
-else, or with `--python`, in Python on every core. Both search the same way: the nonce first, against component 0's
-sorted scalars, then the three subset searches in turn, each against its own vector. When a subset search runs out of
-subsets, the next nonce. The
+`legacy spend` and `legacy demo` default to `qsb2/legacy_optimized.py`; see the
+[branch guide](../README.md#legacy-optimized-branch). `--solver PATH` selects a reference CPU or GPU solver, and
+`--python` selects Python on every core. The nonce is checked first, then the first passing, disjoint subsets in
+component order. Compatible components share a digest computation. When a component has no eligible subset, the
+search proceeds to the next nonce. The reference search's
 expected tries, with p_i = N_i (p_(D_i) - p_(D_i - 1)), m_i = C(K - G_i, t_i) and theta_i = 1 - (1 - p_i)^(m_i):
 Q_0 = 1 / (p_0 theta_1 theta_2 theta_3) nonce tries, and Q_i = 1 / (p_i theta_(i+1) .. theta_3) subset tries. A later
 component can try a subset an earlier one rejected, which the count ignores; a bound for that, worked out for these

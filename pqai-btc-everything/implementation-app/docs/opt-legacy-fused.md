@@ -1,5 +1,8 @@
 # The three subset components of a legacy spend in one shared pass
 
+> Historical experiment at `94d0bfe` and its ancestors. The retained-state APIs and `--kernels` option described here
+> are not part of `legacy-optimized`. See the [current implementation guide](../README.md#legacy-optimized-branch).
+
 `qsb2/legacy_fused.py` and `solver/fused_kernel.cpp`, with `--kernels` on `legacy spend` and `legacy demo`. The subsets
 of components 1, 2 and 3 are searched by a kernel that Python calls in its own process; the nonces still come from
 the solver. The spend is the one `legacy_four_solver.search` finds: `tests/legacy_fused.py` compares the two on fixed

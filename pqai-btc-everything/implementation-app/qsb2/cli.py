@@ -14,8 +14,8 @@
 
     legacy new LOCK.json --level 124 [--D 58] [--network N]   the legacy lock with four components
     legacy fundtx LOCK.json --input TXID:V --input-sats S --value V --change ADDR --fee F [--key KEY.json --prev PREV.hex]
-    legacy spend LOCK.json --funding FUND.hex --to ADDR --fee F [--output N | --outpoint TXID:N] [--solver PATH | --python | --hybrid | --kernels]
-    legacy demo [--level 124] [--D 58] [--solver PATH | --python | --hybrid | --kernels]   funded, spent and mined on regtest
+    legacy spend LOCK.json --funding FUND.hex --to ADDR --fee F [--output N | --outpoint TXID:N] [--solver PATH | --python | --hybrid]
+    legacy demo [--level 124] [--D 58] [--solver PATH | --python | --hybrid]   funded, spent and mined on regtest
     legacy rate [--solver PATH] [--quick] [--hybrid]   the search's rates here (Python's, or the solver's), and the time to sign at each level
 
     scan [--from HEIGHT] [--index explorer/index.json] [--follow] [--interval S] [--mempool] [--datadir DIR | --cookie FILE] [--rpc-url URL]
@@ -25,10 +25,9 @@
                                              JSON index for explorer/index.html (docs/explorer.md)
 
 --D sets T's length in the legacy components, one value or one a component: a low-work setting for tests, far below
-the level's security. The legacy lock with four components is searched by the solver in solver/ when one is built
-(--solver PATH names one), else, or with --python, in Python on every core. Unless --solver names it, the CPU build
-without the SHA-256 instructions (search_cpu) is not used on a CPU that has them: Python's hashlib uses them, and the
-Python search is faster there.
+the level's security. Legacy spends use the optimized CPU kernels in this process by default
+(solver/build.sh --cpu-only). --solver PATH selects a reference CPU or GPU solver;
+--python selects the reference Python implementation. Script and transaction formats are unchanged.
 
 Without --solver, the SegWit commands search with the GPU build if one is built, else with a CPU build. Where a GPU
 build and a CPU build with the SHA-256 instructions are both built, a search expected to take 2^30 tries or more first
@@ -45,9 +44,6 @@ sets the CPU build's threads (every core by default); on the legacy commands --c
 component's ranks the CPU build takes (measured at the start by default). rate --hybrid prints each solver's rate alone,
 both at once and their sum. Without --hybrid every command searches as before.
 
---kernels, on legacy spend and demo: the nonces and the subsets come from kernels in this process
-(qsb2/legacy_nonce.py, qsb2/legacy_fused.py); the solver (--solver PATH names it) is used only for the subsets of a
-lock the subset kernel does not take. The spend is the one the search on the solver finds.
 
 LOCK.json holds the secrets: it is written with mode 600 and must never be committed or shared. A lock is spent
 once: the tools refuse a second, different spend, which would show more openings.
@@ -63,7 +59,7 @@ import sys
 import tempfile
 import time
 
-from . import check, ecc, estimates, hybrid, legacy, legacy_four, legacy_four_solver, legacy_fused, model, p2wsh, p2wsh_pins, p2wsh_tags, predicate as pr, scan, solver
+from . import check, ecc, estimates, hybrid, legacy, legacy_four, legacy_four_solver, legacy_optimized, model, p2wsh, p2wsh_pins, p2wsh_tags, predicate as pr, scan, solver
 from .script import hash160, parse, push_value
 from .tx import Tx, Input, parse_tx, script_of_address, p2wsh_address, dust, HRP
 
@@ -538,17 +534,10 @@ def cmd_legacy_fundtx(a):
     if c is False: sys.exit('refused by the consensus library')
 
 
-def legacy_search_how(lock, how=None):
-    """The solver's path for the lock with four components: `how`, or the solver built in solver/ unless Python is
-    faster here (legacy_four_solver.default_legacy_solver); None for Python."""
-    if how == 'python': return None
-    return how or legacy_four_solver.default_legacy_solver()
-
-
-def _legacy_kernels_search(lock, outpoint, outputs, how, log):
-    """legacy spend and demo --kernels: the nonces and the subsets from the kernels in this process
-    (legacy_fused.search); for a lock the subset kernel does not take, the subsets from the solver."""
-    seq, lt, sol, fig = legacy_fused.search(lock, outpoint, outputs, how, log=log)
+def _legacy_optimized_search(lock, outpoint, outputs, how, log):
+    """Default legacy spend and demo: nonces and subsets from the CPU kernels
+    (legacy_optimized.search); for a lock the subset kernel does not take, the subsets from the solver."""
+    seq, lt, sol, fig = legacy_optimized.search(lock, outpoint, outputs, how, log=log)
     if 'subset_hashes' not in fig:
         s = fig['solver_seconds']
         log(f'  found by the nonce kernel and {os.path.basename(fig["solver"])} in {fig["seconds"]:.1f} s (the subset kernel does '
@@ -557,15 +546,14 @@ def _legacy_kernels_search(lock, outpoint, outputs, how, log):
             f'up to its hit; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     else:
         log(f'  found by the kernels in {fig["seconds"]:.1f} s ({fig["nonce_seconds"]:.1f} s nonce): {fig["nonce_tries"]:,} nonce '
-            f'tries, {fig["subset_hashes"]:,} subset hashes finished; {fig["cached"]:,} hash states kept; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
+            f'tries, {fig["subset_hashes"]:,} subset hashes finished; {fig["nonces"]} nonce(s) that passed component 0; scalars {sol["pick"]}')
     return seq, lt, sol, fig
 
 
-def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None, kernels=False):
-    if kernels and (pair or how == 'python'): sys.exit('--kernels is a search of its own: not with --hybrid or --python')
-    path = None if pair else legacy_search_how(lock, how)
-    if kernels:
-        seq, lt, sol, fig = _legacy_kernels_search(lock, outpoint, outputs, how, log)
+def legacy_build_spend(lock, outpoint, outputs, log=print, how=None, pair=None):
+    path = how if how != 'python' else None
+    if how is None and pair is None:
+        seq, lt, sol, fig = _legacy_optimized_search(lock, outpoint, outputs, None, log)
     elif pair:
         seq, lt, sol, fig = hybrid.search_legacy(lock, outpoint, outputs, pair['gpu'], pair['cpu'], log=log,
                                                  cpu_share=pair['cpu_share'], cpu_threads=pair['cpu_threads'])
@@ -621,7 +609,7 @@ def _build_legacy_spend(a, d):
     outputs = [(amt - a.fee, script_of_address(a.to, d['network']))]
     if outputs[0][0] < 546: sys.exit('the fee leaves too little to pay out')
     print(f'funding {fid}:{vout}, {amt:,} sats; paying {outputs[0][0]:,}, fee {a.fee:,}')
-    tx, _ = legacy_build_spend(lock, (fid, vout), outputs, how='python' if a.python else a.solver, pair=pair, kernels=a.kernels)
+    tx, _ = legacy_build_spend(lock, (fid, vout), outputs, how='python' if a.python else a.solver, pair=pair)
     raw = tx.serialize().hex()
     good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
     c = check.consensus(raw, fund_hex, vout)
@@ -651,11 +639,11 @@ def cmd_legacy_demo(a):
         fid, vout, amt = parse_funding(bytes.fromhex(fund_hex), lock.script)
         outputs = [(amt - 20_000, node.spk(node.addr))]
         how = 'python' if a.python else a.solver
-        path = legacy_search_how(lock, how)
+        path = how if how != 'python' else None
         if pair: print(f'search: hybrid, {_pair_names(pair)}')
-        elif a.kernels: print('search: the kernels in this process (--kernels)')
+        elif how is None: print('search: optimized CPU')
         else: print(f'search: {os.path.basename(path) if path else "Python on every core"}')
-        tx, subs = legacy_build_spend(lock, (fid, vout), outputs, how=how, pair=pair, kernels=a.kernels)
+        tx, subs = legacy_build_spend(lock, (fid, vout), outputs, how=how, pair=pair)
         raw = tx.serialize().hex()
         good, why, peak = model.run(lock.script, _scriptsig_stack(tx), tx, 0)
         print(f'spend: {len(raw) // 2:,} bytes, {len(_scriptsig_stack(tx))} items; model: {why}, peak stack {peak}; '
@@ -742,6 +730,7 @@ def cmd_p2wsh_rate(a):
 def cmd_legacy_rate(a):
     """The search's rates for the legacy lock on this machine, and the expected time to sign at every level: Python's on
     every core, or with --solver the solver's (legacy_four_solver.rates)."""
+    print('Reference search rates; use tests/legacy_bench.py for optimized complete-signing measurements.')
     pair = _pair(a)
     lock = legacy_four.Lock.level(124)
     if pair: return _legacy_rate_hybrid(lock, pair, a.quick, a.seconds)
@@ -847,9 +836,8 @@ def main(argv=None):
                                               'spend. The others stay locked for good')
     s.add_argument('--outpoint', help='TXID:OUTPUT of the funding to spend: --funding must be that transaction, and that '
                                       'output is the one spent. For a tool that asked about it before the spend')
-    s.add_argument('--solver', help='the solver to search with; by default the one built in solver/')
+    s.add_argument('--solver', help='explicit reference CPU or GPU solver; default: optimized CPU kernels')
     s.add_argument('--python', action='store_true', help='search in Python on every core')
-    s.add_argument('--kernels', action='store_true', help='search with the kernels in this process (qsb2/kernels.py), built by solver/build.sh')
     _hybrid_flags(s, share=True)
     s = l.add_parser('rate'); s.add_argument('--solver', help='the solver\'s rates (legacy_four_solver.rates) instead of Python\'s')
     s.add_argument('--quick', action='store_true', help='fewer tries: a first look in seconds rather than minutes')
@@ -857,9 +845,8 @@ def main(argv=None):
     _hybrid_flags(s)
     s = l.add_parser('demo'); s.add_argument('--D', type=int, nargs='+', default=[58])
     s.add_argument('--level', default='124')
-    s.add_argument('--solver', help='the solver to search with; by default the one built in solver/')
+    s.add_argument('--solver', help='explicit reference CPU or GPU solver; default: optimized CPU kernels')
     s.add_argument('--python', action='store_true', help='search in Python on every core, not with the solver')
-    s.add_argument('--kernels', action='store_true', help='search with the kernels in this process (qsb2/kernels.py), built by solver/build.sh')
     _hybrid_flags(s, share=True)
     s = sub.add_parser('scan', help='the explorer\'s scanner (docs/explorer.md)'); scan.add_arguments(s)
     a = p.parse_args(argv)

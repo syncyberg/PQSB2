@@ -30,8 +30,6 @@ const uint64_t PIECE = 1 << 12;           // the tries a thread takes at a time
 // One of the two digests, from the block with the sequence number on.
 struct Digest {
     uint32_t state[8];                    // the hash state before that block
-    uint32_t working[8];                  // that block's working variables after the rounds of its first 4 * skip
-    int skip;                             // words, which lie before the number: the same for every try
     std::vector<uint32_t> words;          // the padded blocks from there on, 16 words each, the sequence number zero
     std::vector<uint32_t> kw;             // their schedules: used for the blocks without a byte of the number
     uint32_t blocks, varying;             // how many blocks, and how many of them hold a byte of the number
@@ -62,20 +60,18 @@ struct Digest {
             word[i] = (at + i) / 4;
             shift[i] = 24 - 8 * ((at + i) % 4);
         }
-        skip = (int)(at / 16);            // the groups of four words that end before the number
-        memcpy(working, state, 32);
-        rounds(working, kw.data(), 0, 4 * skip);
     }
 
     // The digests of four sequence numbers, hashed again: out[i] for seq[i].
     inline void run(const uint32_t seq[4], uint32_t (*out)[8]) const {
         uint32_t s[4][8], w[4][32];
         for (int l = 0; l < 4; l++) {
+            memcpy(s[l], state, 32);
             memcpy(w[l], words.data(), 64 * varying);
             for (int i = 0; i < 4; i++) w[l][word[i]] |= ((seq[l] >> (8 * i)) & 0xff) << shift[i];
         }
         const uint32_t* const first[4] = {w[0], w[1], w[2], w[3]};
-        compress_x4_from(state, working, skip, first, s);
+        compress_x4(s, first);
         if (varying == 2) {
             const uint32_t* const second[4] = {w[0] + 16, w[1] + 16, w[2] + 16, w[3] + 16};
             compress_x4(s, second);
@@ -110,17 +106,6 @@ void work(const Kernel& k, uint64_t begin, uint64_t end, std::vector<Hit>& hits)
         k.whole.run(seq, z1);
         k.after.run(seq, z0);
         for (int l = 0; l < 4 && at + l < end; l++) {
-            // A test on the leading 64 bits before the arithmetic on whole numbers. For digests below n, the
-            // leading 64 bits of x = 2 (z1 - z0) mod n are 2 (t1 - t0) + c modulo 2^64 with c from -4 to 2: the
-            // borrow of the subtraction, the borrow of adding n = 2^256 - (a number below 2^129) when z1 < z0,
-            // both doubled, then the bit shifted in and the carry of taking n away again. Numbers that close
-            // have at most two leading 16-bit values, those of the two ends.
-            const uint64_t t1 = (uint64_t)z1[l][0] << 32 | z1[l][1], t0 = (uint64_t)z0[l][0] << 32 | z0[l][1];
-            if (t1 != ~0ull && t0 != ~0ull) {
-                const uint64_t twice = 2 * (t1 - t0);
-                const uint32_t low = (uint32_t)((twice - 4) >> 48), high = (uint32_t)((twice + 2) >> 48);
-                if (!((k.near[low >> 3] >> (low & 7) | k.near[high >> 3] >> (high & 7)) & 1)) continue;
-            }
             U256 diff = sub_mod(number(z1[l]), number(z0[l])), x = add_mod(diff, diff);
             uint32_t lead = (uint32_t)(x.w[3] >> 48);
             if (!(k.near[lead >> 3] >> (lead & 7) & 1)) continue;
@@ -133,6 +118,8 @@ void work(const Kernel& k, uint64_t begin, uint64_t end, std::vector<Hit>& hits)
 }  // namespace
 
 extern "C" {
+
+uint32_t nk_abi_version() { return 2; }
 
 // whole, after: the two preimages up to the sequence number. rest: what follows the number in both (the outputs,
 // the locktime, the hash type). keys: count keys of 32 big-endian bytes, ascending, each with its id (2 j, or
@@ -154,7 +141,8 @@ void* nk_create(const uint8_t* whole, uint32_t whole_len, const uint8_t* after, 
 // number there were is returned.
 uint64_t nk_search(void* handle, uint64_t start, uint64_t count, Hit* out, uint64_t max_hits) {
     const Kernel& k = *(Kernel*)handle;
-    if (!count) return 0;
+    if (start >= (1ull << 32) || !count) return 0;
+    count = std::min<uint64_t>(count, (1ull << 32) - start);
     const uint64_t stop = start + count, pieces = (count + PIECE - 1) / PIECE;
     unsigned threads = (unsigned)std::min<uint64_t>(k.threads, pieces);
     std::atomic<uint64_t> next(0);
